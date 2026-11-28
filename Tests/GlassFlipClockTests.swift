@@ -64,6 +64,7 @@ struct GlassFlipClockTestRunner {
         assertEqual(settings.use24Hour, false, "default 12h")
         assertEqual(settings.showSeconds, true, "default showSeconds")
         assertEqual(settings.theme, .clearFrost, "default theme")
+        assertEqual(settings.backgroundMode, .softBlur, "default soft blur background")
 
         settings.use24Hour = true
         settings.showSeconds = false

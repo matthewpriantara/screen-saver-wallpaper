@@ -118,7 +118,7 @@ public final class ClockSettings {
             Keys.showSeconds: true,
             Keys.showDate: true,
             Keys.theme: GlassTheme.clearFrost.rawValue,
-            Keys.backgroundMode: BackgroundMode.sharp.rawValue,
+            Keys.backgroundMode: BackgroundMode.softBlur.rawValue,
             Keys.signatureText: ""
         ])
 
@@ -126,7 +126,7 @@ public final class ClockSettings {
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
-        self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .sharp
+        self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
         self.signatureText = defaults.string(forKey: Keys.signatureText) ?? ""
         self.customWallpaperData = defaults.data(forKey: Keys.customWallpaperData)
     }
@@ -137,7 +137,7 @@ public final class ClockSettings {
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
-        self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .sharp
+        self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
         self.signatureText = defaults.string(forKey: Keys.signatureText) ?? ""
         self.customWallpaperData = defaults.data(forKey: Keys.customWallpaperData)
     }

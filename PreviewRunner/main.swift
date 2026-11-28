@@ -41,7 +41,7 @@ private final class PreviewAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         saver.startAnimation()
 
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak saver] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak saver] _ in
             saver?.animateOneFrame()
         }
     }

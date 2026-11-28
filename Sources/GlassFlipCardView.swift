@@ -11,7 +11,23 @@ private final class DigitTextCanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard bounds.width > 4, bounds.height > 4 else { return }
+        Self.drawContent(
+            in: bounds,
+            digitText: digitText,
+            periodText: periodText,
+            theme: theme,
+            digitFontSize: digitFontSize
+        )
+    }
+
+    static func drawContent(
+        in fullBounds: NSRect,
+        digitText: String,
+        periodText: String?,
+        theme: GlassTheme,
+        digitFontSize: CGFloat
+    ) {
+        guard fullBounds.width > 4, fullBounds.height > 4 else { return }
 
         let shadow = NSShadow()
         shadow.shadowColor = NSColor(white: 0.0, alpha: 0.42)
@@ -31,8 +47,8 @@ private final class DigitTextCanvasView: NSView {
 
         let attrStr = NSAttributedString(string: digitText, attributes: attrs)
         let textSize = attrStr.size()
-        let drawY = floor((bounds.height - textSize.height) * 0.5)
-        let drawRect = NSRect(x: 0, y: drawY, width: bounds.width, height: textSize.height)
+        let drawY = floor((fullBounds.height - textSize.height) * 0.5)
+        let drawRect = NSRect(x: 0, y: drawY, width: fullBounds.width, height: textSize.height)
         attrStr.draw(in: drawRect)
 
         if let period = periodText, !period.isEmpty {
@@ -44,10 +60,59 @@ private final class DigitTextCanvasView: NSView {
                 .shadow: shadow
             ]
             let pStr = NSAttributedString(string: period, attributes: pAttrs)
-            let insetX = max(10.0, floor(bounds.width * 0.08))
-            let insetY = max(8.0, floor(bounds.height * 0.07))
+            let insetX = max(10.0, floor(fullBounds.width * 0.08))
+            let insetY = max(8.0, floor(fullBounds.height * 0.07))
             pStr.draw(at: NSPoint(x: insetX, y: insetY))
         }
+    }
+
+    /// Renders only the upper or lower half of the transparent digit layer into a crisp CGImage.
+    /// Keeping the glass backdrop separate eliminates double-alpha flashes during flips.
+    static func renderHalfImage(
+        fullBounds: NSRect,
+        digitText: String,
+        periodText: String?,
+        theme: GlassTheme,
+        digitFontSize: CGFloat,
+        isTop: Bool,
+        scale: CGFloat
+    ) -> CGImage? {
+        let halfH = floor(fullBounds.height * 0.5)
+        let sliceY = isTop ? halfH : 0
+        let sliceH = isTop ? (fullBounds.height - halfH) : halfH
+        guard fullBounds.width > 4, sliceH > 2 else { return nil }
+
+        let safeScale = max(1.0, scale)
+        let pixelW = max(1, Int(ceil(fullBounds.width * safeScale)))
+        let pixelH = max(1, Int(ceil(sliceH * safeScale)))
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelW,
+            height: pixelH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.scaleBy(x: safeScale, y: safeScale)
+        ctx.translateBy(x: 0, y: -sliceY)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        drawContent(
+            in: fullBounds,
+            digitText: digitText,
+            periodText: periodText,
+            theme: theme,
+            digitFontSize: digitFontSize
+        )
+        NSGraphicsContext.restoreGraphicsState()
+
+        return ctx.makeImage()
     }
 }
 
@@ -56,6 +121,7 @@ private final class DigitTextCanvasView: NSView {
 private final class GlassCardSurfaceView: NSView {
     private let glassLayerView = NSView(frame: .zero)
     private let digitCanvasView = DigitTextCanvasView(frame: .zero)
+    let flipHostView = NSView(frame: .zero)
     private let hingeLayerView = NSView(frame: .zero)
 
     private let baseGradientLayer = CAGradientLayer()
@@ -106,6 +172,10 @@ private final class GlassCardSurfaceView: NSView {
         digitCanvasView.wantsLayer = true
         addSubview(digitCanvasView)
 
+        flipHostView.wantsLayer = true
+        flipHostView.layer?.masksToBounds = true
+        addSubview(flipHostView)
+
         hingeLayerView.wantsLayer = true
         addSubview(hingeLayerView)
         hingeLayerView.layer?.addSublayer(hingeShadowLayer)
@@ -130,6 +200,23 @@ private final class GlassCardSurfaceView: NSView {
         digitCanvasView.needsDisplay = true
     }
 
+    func setDigitHidden(_ hidden: Bool) {
+        digitCanvasView.isHidden = hidden
+    }
+
+    func renderDigitHalf(digitText: String, periodText: String?, isTop: Bool) -> CGImage? {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        return DigitTextCanvasView.renderHalfImage(
+            fullBounds: bounds,
+            digitText: digitText,
+            periodText: periodText,
+            theme: theme,
+            digitFontSize: digitFontSize,
+            isTop: isTop,
+            scale: scale
+        )
+    }
+
     private func applyAppearance() {
         guard let rootLayer = layer else { return }
         rootLayer.cornerRadius = cornerRadius
@@ -149,6 +236,7 @@ private final class GlassCardSurfaceView: NSView {
         super.layout()
         glassLayerView.frame = bounds
         digitCanvasView.frame = bounds
+        flipHostView.frame = bounds
         hingeLayerView.frame = bounds
 
         CATransaction.begin()
@@ -230,10 +318,12 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
             return
         }
 
+        let oldText = currentText
+        let oldPeriod = currentPeriod
         cancelActiveFlip()
 
-        guard let oldTop = snapshotHalf(isTop: true),
-              let oldBottom = snapshotHalf(isTop: false) else {
+        guard let oldTop = surfaceView.renderDigitHalf(digitText: oldText, periodText: oldPeriod, isTop: true),
+              let oldBottom = surfaceView.renderDigitHalf(digitText: oldText, periodText: oldPeriod, isTop: false) else {
             currentText = newText
             currentPeriod = period
             surfaceView.setContent(digitText: newText, periodText: period)
@@ -243,38 +333,26 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
         currentText = newText
         currentPeriod = period
         surfaceView.setContent(digitText: newText, periodText: period)
-        surfaceView.displayIfNeeded()
 
-        guard let newTop = snapshotHalf(isTop: true),
-              let newBottom = snapshotHalf(isTop: false) else {
+        guard let newTop = surfaceView.renderDigitHalf(digitText: newText, periodText: period, isTop: true),
+              let newBottom = surfaceView.renderDigitHalf(digitText: newText, periodText: period, isTop: false) else {
             return
         }
 
         startTwoPhaseFlip(oldTop: oldTop, oldBottom: oldBottom, newTop: newTop, newBottom: newBottom)
     }
 
-    private func snapshotHalf(isTop: Bool) -> CGImage? {
-        let halfH = floor(bounds.height * 0.5)
-        let rect = NSRect(
-            x: 0,
-            y: isTop ? halfH : 0,
-            width: bounds.width,
-            height: isTop ? (bounds.height - halfH) : halfH
-        )
-        guard rect.width > 0, rect.height > 0,
-              let rep = surfaceView.bitmapImageRepForCachingDisplay(in: rect) else {
-            return nil
-        }
-        rep.size = rect.size
-        surfaceView.cacheDisplay(in: rect, to: rep)
-        return rep.cgImage
-    }
-
     private func startTwoPhaseFlip(oldTop: CGImage, oldBottom: CGImage, newTop: CGImage, newBottom: CGImage) {
-        guard let rootLayer = layer else { return }
+        guard let hostLayer = surfaceView.flipHostView.layer else { return }
+
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
 
         isAnimating = true
         pendingNewBottomImage = newBottom
+        surfaceView.setDigitHidden(true)
 
         let halfH = floor(bounds.height * 0.5)
         let topRect = CGRect(x: 0, y: halfH, width: bounds.width, height: bounds.height - halfH)
@@ -286,61 +364,57 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
         var perspective = CATransform3DIdentity
         perspective.m34 = -1.0 / 900.0
         container.sublayerTransform = perspective
-        rootLayer.addSublayer(container)
+        hostLayer.addSublayer(container)
         self.flipContainerLayer = container
 
-        // Static upper half shows NEW digit underneath as old top folds away
+        // Static upper half shows NEW digit underneath as old top folds down
         let staticTop = CALayer()
         staticTop.frame = topRect
         staticTop.contents = newTop
+        staticTop.contentsScale = scale
         staticTop.contentsGravity = .resize
         container.addSublayer(staticTop)
 
-        // Static lower half holds OLD digit until new bottom flap lands on it
+        // Static lower half holds OLD digit until new bottom flap finishes landing
         let staticBottom = CALayer()
         staticBottom.frame = bottomRect
         staticBottom.contents = oldBottom
+        staticBottom.contentsScale = scale
         staticBottom.contentsGravity = .resize
         container.addSublayer(staticBottom)
 
-        // Phase 1 folding top flap (OLD top rotating 0 -> +90 deg around bottom hinge)
+        // Phase 1 folding top digit flap (OLD top rotating 0 -> +90 deg around midY hinge)
         let flap = CALayer()
         flap.bounds = CGRect(origin: .zero, size: topRect.size)
         flap.anchorPoint = CGPoint(x: 0.5, y: 0.0)
         flap.position = CGPoint(x: bounds.midX, y: halfH)
         flap.contents = oldTop
+        flap.contentsScale = scale
         flap.contentsGravity = .resize
         flap.isDoubleSided = false
         flap.zPosition = 20
-
-        let shade = CALayer()
-        shade.frame = flap.bounds
-        shade.backgroundColor = NSColor.black.cgColor
-        shade.opacity = 0.0
-        shade.cornerRadius = cornerRadius
-        shade.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        flap.addSublayer(shade)
         container.addSublayer(flap)
         self.topFlapLayer = flap
+
+        CATransaction.commit()
 
         let rot = CABasicAnimation(keyPath: "transform.rotation.x")
         rot.fromValue = 0.0
         rot.toValue = Double.pi / 2.0
-        rot.duration = 0.18
-        rot.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        rot.fillMode = .forwards
-        rot.isRemovedOnCompletion = false
-        rot.delegate = self
-        rot.setValue("topFlip", forKey: "phase")
-        flap.add(rot, forKey: "topFlip")
 
-        let shadeAnim = CABasicAnimation(keyPath: "opacity")
-        shadeAnim.fromValue = 0.0
-        shadeAnim.toValue = 0.38
-        shadeAnim.duration = 0.18
-        shadeAnim.fillMode = .forwards
-        shadeAnim.isRemovedOnCompletion = false
-        shade.add(shadeAnim, forKey: "topShade")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.25
+
+        let group = CAAnimationGroup()
+        group.animations = [rot, fade]
+        group.duration = 0.13
+        group.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+        group.delegate = self
+        group.setValue("topFlip", forKey: "phase")
+        flap.add(group, forKey: "topFlip")
     }
 
     private func startBottomPhase() {
@@ -349,48 +423,47 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
             return
         }
 
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let halfH = floor(bounds.height * 0.5)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
         topFlapLayer?.removeAllAnimations()
         topFlapLayer?.removeFromSuperlayer()
         topFlapLayer = nil
 
-        let halfH = floor(bounds.height * 0.5)
         let flap = CALayer()
         flap.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: halfH)
         flap.anchorPoint = CGPoint(x: 0.5, y: 1.0)
         flap.position = CGPoint(x: bounds.midX, y: halfH)
         flap.contents = newBottom
+        flap.contentsScale = scale
         flap.contentsGravity = .resize
         flap.isDoubleSided = false
         flap.zPosition = 20
-
-        let shade = CALayer()
-        shade.frame = flap.bounds
-        shade.backgroundColor = NSColor.black.cgColor
-        shade.opacity = 0.35
-        shade.cornerRadius = cornerRadius
-        shade.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        flap.addSublayer(shade)
         container.addSublayer(flap)
         self.bottomFlapLayer = flap
+
+        CATransaction.commit()
 
         let rot = CABasicAnimation(keyPath: "transform.rotation.x")
         rot.fromValue = -Double.pi / 2.0
         rot.toValue = 0.0
-        rot.duration = 0.18
-        rot.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        rot.fillMode = .forwards
-        rot.isRemovedOnCompletion = false
-        rot.delegate = self
-        rot.setValue("bottomFlip", forKey: "phase")
-        flap.add(rot, forKey: "bottomFlip")
 
-        let shadeAnim = CABasicAnimation(keyPath: "opacity")
-        shadeAnim.fromValue = 0.35
-        shadeAnim.toValue = 0.0
-        shadeAnim.duration = 0.18
-        shadeAnim.fillMode = .forwards
-        shadeAnim.isRemovedOnCompletion = false
-        shade.add(shadeAnim, forKey: "bottomShade")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.25
+        fade.toValue = 1.0
+
+        let group = CAAnimationGroup()
+        group.animations = [rot, fade]
+        group.duration = 0.15
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+        group.delegate = self
+        group.setValue("bottomFlip", forKey: "phase")
+        flap.add(group, forKey: "bottomFlip")
     }
 
     public func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
@@ -403,6 +476,8 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
     }
 
     private func cancelActiveFlip() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         isAnimating = false
         pendingNewBottomImage = nil
         topFlapLayer?.removeAllAnimations()
@@ -413,5 +488,7 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
         bottomFlapLayer = nil
         flipContainerLayer?.removeFromSuperlayer()
         flipContainerLayer = nil
+        surfaceView.setDigitHidden(false)
+        CATransaction.commit()
     }
 }

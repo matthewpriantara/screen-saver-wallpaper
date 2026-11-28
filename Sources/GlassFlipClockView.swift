@@ -72,7 +72,7 @@ public final class GlassFlipClockView: ScreenSaverView {
 
     private func commonInit() {
         wantsLayer = true
-        animationTimeInterval = 0.5
+        animationTimeInterval = 0.2
 
         setupBackground()
         setupLabelsAndCards()
@@ -183,7 +183,8 @@ public final class GlassFlipClockView: ScreenSaverView {
             case .sharp, .darkDimmed:
                 cachedProcessedImage = source
             case .softBlur:
-                cachedProcessedImage = applyGaussianBlur(to: source, radius: 18.0) ?? source
+                let adaptiveRadius = max(4.5, min(14.0, (source.size.width / 1470.0) * 6.5))
+                cachedProcessedImage = applyGaussianBlur(to: source, radius: adaptiveRadius) ?? source
             }
         }
 
@@ -197,7 +198,7 @@ public final class GlassFlipClockView: ScreenSaverView {
         case .sharp:
             backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.12).cgColor
         case .softBlur:
-            backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.22).cgColor
+            backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.18).cgColor
         case .darkDimmed:
             backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.45).cgColor
         }
