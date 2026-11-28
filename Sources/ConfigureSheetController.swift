@@ -7,9 +7,10 @@ public final class ConfigureSheetController: NSObject {
     private let settings: ClockSettings
 
     private let timeFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let showSecondsCheck = NSButton(checkboxWithTitle: "Show Seconds Flip Card", target: nil, action: nil)
+    private let showSecondsCheck = NSButton(checkboxWithTitle: "Show Seconds Card", target: nil, action: nil)
     private let showDateCheck = NSButton(checkboxWithTitle: "Show Date Header", target: nil, action: nil)
     private let themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let transitionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let backgroundModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let signatureField = NSTextField(frame: .zero)
     private let wallpaperStatusLabel = NSTextField(labelWithString: "")
@@ -17,24 +18,25 @@ public final class ConfigureSheetController: NSObject {
     public init(settings: ClockSettings) {
         self.settings = settings
         self.window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 370),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 406),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         super.init()
-        window.title = "Glass Flip Clock Settings"
+        window.title = "Glass Clock Settings"
         window.isReleasedWhenClosed = false
         buildUI()
         syncFromSettings()
     }
 
     private func buildUI() {
-        let content = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 440, height: 370))
+        let content = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 440, height: 406))
         window.contentView = content
 
         timeFormatPopup.addItems(withTitles: ["12-Hour (AM/PM)", "24-Hour"])
         themePopup.addItems(withTitles: GlassTheme.allCases.map { $0.displayName })
+        transitionPopup.addItems(withTitles: ClockTransitionStyle.allCases.map { $0.displayName })
         backgroundModePopup.addItems(withTitles: BackgroundMode.allCases.map { $0.displayName })
         signatureField.placeholderString = "Optional text below clock (e.g. Stay Focused)"
 
@@ -79,6 +81,7 @@ public final class ConfigureSheetController: NSObject {
         let mainStack = NSStackView(views: [
             makeRow(label: "Time Format:", control: timeFormatPopup),
             makeRow(label: "Glass Theme:", control: themePopup),
+            makeRow(label: "Transition:", control: transitionPopup),
             makeRow(label: "Background:", control: backgroundModePopup),
             makeRow(label: "Wallpaper:", control: wallpaperCol),
             makeRow(label: "Display:", control: togglesCol),
@@ -105,6 +108,7 @@ public final class ConfigureSheetController: NSObject {
             signatureField.widthAnchor.constraint(equalToConstant: 245),
             timeFormatPopup.widthAnchor.constraint(equalToConstant: 245),
             themePopup.widthAnchor.constraint(equalToConstant: 245),
+            transitionPopup.widthAnchor.constraint(equalToConstant: 245),
             backgroundModePopup.widthAnchor.constraint(equalToConstant: 245),
 
             footerStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
@@ -118,6 +122,7 @@ public final class ConfigureSheetController: NSObject {
         showSecondsCheck.state = settings.showSeconds ? .on : .off
         showDateCheck.state = settings.showDate ? .on : .off
         themePopup.selectItem(at: settings.theme.rawValue)
+        transitionPopup.selectItem(at: settings.transitionStyle.rawValue)
         backgroundModePopup.selectItem(at: settings.backgroundMode.rawValue)
         signatureField.stringValue = settings.signatureText
         updateWallpaperStatusLabel()
@@ -173,7 +178,8 @@ public final class ConfigureSheetController: NSObject {
         settings.showSeconds = (showSecondsCheck.state == .on)
         settings.showDate = (showDateCheck.state == .on)
         settings.theme = GlassTheme(rawValue: themePopup.indexOfSelectedItem) ?? .clearFrost
-        settings.backgroundMode = BackgroundMode(rawValue: backgroundModePopup.indexOfSelectedItem) ?? .sharp
+        settings.transitionStyle = ClockTransitionStyle(rawValue: transitionPopup.indexOfSelectedItem) ?? .depthSlide
+        settings.backgroundMode = BackgroundMode(rawValue: backgroundModePopup.indexOfSelectedItem) ?? .softBlur
         settings.signatureText = signatureField.stringValue
         settings.save()
         closeSheet()

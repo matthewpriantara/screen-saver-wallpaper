@@ -82,6 +82,21 @@ public enum BackgroundMode: Int, CaseIterable {
     }
 }
 
+/// Seamless digit transition style used inside the 3D glass clock cards.
+public enum ClockTransitionStyle: Int, CaseIterable {
+    case depthSlide = 0
+    case softDissolve = 1
+    case subtleTilt = 2
+
+    public var displayName: String {
+        switch self {
+        case .depthSlide: return "Depth Slide (Elegant)"
+        case .softDissolve: return "Soft Dissolve"
+        case .subtleTilt: return "Subtle 3D Tilt"
+        }
+    }
+}
+
 /// Persisted user preferences for the screen saver.
 public final class ClockSettings {
     public static let moduleName = "com.matthewpriantara.glassflipclock"
@@ -92,6 +107,7 @@ public final class ClockSettings {
         static let showSeconds = "showSeconds"
         static let showDate = "showDate"
         static let theme = "theme"
+        static let transitionStyle = "transitionStyle"
         static let backgroundMode = "backgroundMode"
         static let signatureText = "signatureText"
         static let customWallpaperData = "customWallpaperData"
@@ -103,6 +119,7 @@ public final class ClockSettings {
     public var showSeconds: Bool
     public var showDate: Bool
     public var theme: GlassTheme
+    public var transitionStyle: ClockTransitionStyle
     public var backgroundMode: BackgroundMode
     public var signatureText: String
     public var customWallpaperData: Data?
@@ -118,6 +135,7 @@ public final class ClockSettings {
             Keys.showSeconds: true,
             Keys.showDate: true,
             Keys.theme: GlassTheme.clearFrost.rawValue,
+            Keys.transitionStyle: ClockTransitionStyle.depthSlide.rawValue,
             Keys.backgroundMode: BackgroundMode.softBlur.rawValue,
             Keys.signatureText: ""
         ])
@@ -126,6 +144,7 @@ public final class ClockSettings {
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
+        self.transitionStyle = ClockTransitionStyle(rawValue: defaults.integer(forKey: Keys.transitionStyle)) ?? .depthSlide
         self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
         self.signatureText = defaults.string(forKey: Keys.signatureText) ?? ""
         self.customWallpaperData = defaults.data(forKey: Keys.customWallpaperData)
@@ -137,6 +156,7 @@ public final class ClockSettings {
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
+        self.transitionStyle = ClockTransitionStyle(rawValue: defaults.integer(forKey: Keys.transitionStyle)) ?? .depthSlide
         self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
         self.signatureText = defaults.string(forKey: Keys.signatureText) ?? ""
         self.customWallpaperData = defaults.data(forKey: Keys.customWallpaperData)
@@ -147,6 +167,7 @@ public final class ClockSettings {
         defaults.set(showSeconds, forKey: Keys.showSeconds)
         defaults.set(showDate, forKey: Keys.showDate)
         defaults.set(theme.rawValue, forKey: Keys.theme)
+        defaults.set(transitionStyle.rawValue, forKey: Keys.transitionStyle)
         defaults.set(backgroundMode.rawValue, forKey: Keys.backgroundMode)
         defaults.set(signatureText, forKey: Keys.signatureText)
         if let data = customWallpaperData {

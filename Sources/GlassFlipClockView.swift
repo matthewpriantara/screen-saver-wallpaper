@@ -120,9 +120,9 @@ public final class GlassFlipClockView: ScreenSaverView {
         let metrics = ClockLayoutMetrics.compute(containerSize: bounds.size, showSeconds: settings.showSeconds)
         let theme = settings.theme
 
-        hourCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
-        minuteCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
-        secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
+        hourCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
+        minuteCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
+        secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
         secondCard.isHidden = !settings.showSeconds
 
         let labelShadow = NSShadow()
@@ -227,9 +227,9 @@ public final class GlassFlipClockView: ScreenSaverView {
 
         let metrics = ClockLayoutMetrics.compute(containerSize: bounds.size, showSeconds: settings.showSeconds)
         let theme = settings.theme
-        hourCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
-        minuteCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
-        secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius)
+        hourCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
+        minuteCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
+        secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
 
         let cardW = metrics.cardSize.width
         let cardH = metrics.cardSize.height

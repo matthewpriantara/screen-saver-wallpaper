@@ -64,13 +64,15 @@ struct GlassFlipClockTestRunner {
         assertEqual(settings.use24Hour, false, "default 12h")
         assertEqual(settings.showSeconds, true, "default showSeconds")
         assertEqual(settings.theme, .clearFrost, "default theme")
+        assertEqual(settings.transitionStyle, .depthSlide, "default transitionStyle")
         assertEqual(settings.backgroundMode, .softBlur, "default soft blur background")
 
         settings.use24Hour = true
         settings.showSeconds = false
         settings.showDate = false
         settings.theme = .obsidianSmoke
-        settings.backgroundMode = .softBlur
+        settings.transitionStyle = .softDissolve
+        settings.backgroundMode = .sharp
         settings.signatureText = "Focus Mode"
         settings.customWallpaperData = Data([0x01, 0x02, 0x03])
         settings.save()
@@ -80,7 +82,8 @@ struct GlassFlipClockTestRunner {
         assertEqual(reloaded.showSeconds, false, "persisted showSeconds")
         assertEqual(reloaded.showDate, false, "persisted showDate")
         assertEqual(reloaded.theme, .obsidianSmoke, "persisted theme")
-        assertEqual(reloaded.backgroundMode, .softBlur, "persisted backgroundMode")
+        assertEqual(reloaded.transitionStyle, .softDissolve, "persisted transitionStyle")
+        assertEqual(reloaded.backgroundMode, .sharp, "persisted backgroundMode")
         assertEqual(reloaded.signatureText, "Focus Mode", "persisted signature")
         assertEqual(reloaded.customWallpaperData, Data([0x01, 0x02, 0x03]), "persisted wallpaper bytes")
 
