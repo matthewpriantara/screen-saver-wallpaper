@@ -44,13 +44,25 @@ public struct SpotifyTrackInfo: Equatable {
         let playing = (state.caseInsensitiveCompare("playing") == .orderedSame)
         return SpotifyTrackInfo(title: title, artist: artist, album: album, isPlaying: playing)
     }
+
+    public func toNotificationUserInfo() -> [AnyHashable: Any] {
+        return [
+            "Name": title,
+            "Artist": artist,
+            "Album": album,
+            "Player State": isPlaying ? "Playing" : "Paused"
+        ]
+    }
 }
 
 /// Read-only Spotify playback observer. Uses `DistributedNotificationCenter` everywhere
 /// (safe inside `.saver` App Sandbox) and polls initial state via AppleScript only when unsandboxed.
 public final class SpotifyPlaybackMonitor {
-    private static let spotifyNotification = NSNotification.Name("com.spotify.client.PlaybackStateChanged")
-    private var observer: NSObjectProtocol?
+    public static let spotifyNotification = NSNotification.Name("com.spotify.client.PlaybackStateChanged")
+    public static let syncNotification = NSNotification.Name("com.matthewpriantara.glassflipclock.SpotifyTrackSync")
+    private var observers: [NSObjectProtocol] = []
+    private var lastDeliveredTrack: SpotifyTrackInfo?
+    private var hasDelivered = false
     private let onUpdate: (SpotifyTrackInfo?) -> Void
 
     public init(onUpdate: @escaping (SpotifyTrackInfo?) -> Void) {
@@ -62,55 +74,73 @@ public final class SpotifyPlaybackMonitor {
     }
 
     public func start() {
-        guard observer == nil else { return }
-        observer = DistributedNotificationCenter.default().addObserver(
-            forName: Self.spotifyNotification,
-            object: nil,
-            queue: .main,
-            using: { [weak self] note in
-                let info = note.userInfo.flatMap { SpotifyTrackInfo.fromNotificationUserInfo($0) }
-                self?.onUpdate(info)
-            }
-        )
+        guard observers.isEmpty else { return }
+        let dnc = DistributedNotificationCenter.default()
+        for name in [Self.spotifyNotification, Self.syncNotification] {
+            let obs = dnc.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main,
+                using: { [weak self] note in
+                    let info = note.userInfo.flatMap { SpotifyTrackInfo.fromNotificationUserInfo($0) }
+                    self?.deliverIfChanged(info)
+                }
+            )
+            observers.append(obs)
+        }
 
         // ScreenSaver ExtensionKit hosts run sandboxed without AppleEvents permission for Spotify,
         // so only query initial Spotify track state directly when running unsandboxed (e.g. PreviewRunner).
         if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
-            fetchInitialTrackUnsandboxed()
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let track = Self.fetchCurrentTrackUnsandboxed()
+                DispatchQueue.main.async {
+                    if let track = track {
+                        self?.deliverIfChanged(track)
+                    }
+                }
+            }
         }
     }
 
     public func stop() {
-        if let obs = observer {
-            DistributedNotificationCenter.default().removeObserver(obs)
-            observer = nil
+        let dnc = DistributedNotificationCenter.default()
+        for obs in observers {
+            dnc.removeObserver(obs)
         }
+        observers.removeAll()
     }
 
-    private func fetchInitialTrackUnsandboxed() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let source = """
-            if application "Spotify" is running then
-                tell application "Spotify"
-                    set st to (player state as string)
-                    if st is "stopped" then
-                        return ""
-                    end if
-                    return st & "||" & (name of current track) & "||" & (artist of current track) & "||" & (album of current track)
-                end tell
-            end if
-            return ""
-            """
-            var err: NSDictionary?
-            let script = NSAppleScript(source: source)
-            let result = script?.executeAndReturnError(&err).stringValue ?? ""
-            let track = SpotifyTrackInfo.fromAppleScriptOutput(result)
-            DispatchQueue.main.async {
-                if let track = track {
-                    self?.onUpdate(track)
-                }
-            }
+    private func deliverIfChanged(_ track: SpotifyTrackInfo?) {
+        if hasDelivered && track == lastDeliveredTrack {
+            return
         }
+        hasDelivered = true
+        lastDeliveredTrack = track
+        onUpdate(track)
+    }
+
+    /// Reads current Spotify track info via AppleScript when running outside App Sandbox.
+    public static func fetchCurrentTrackUnsandboxed() -> SpotifyTrackInfo? {
+        let source = """
+        if application "Spotify" is running then
+            tell application "Spotify"
+                set playbackStatus to (player state as string)
+                if playbackStatus is "stopped" then
+                    return ""
+                end if
+                return playbackStatus & "||" & (name of current track) & "||" & (artist of current track) & "||" & (album of current track)
+            end tell
+        end if
+        return ""
+        """
+        var err: NSDictionary?
+        let script = NSAppleScript(source: source)
+        let result = script?.executeAndReturnError(&err).stringValue ?? ""
+        if let err = err {
+            fputs("Spotify AppleScript error: \(err)\n", stderr)
+        }
+        return SpotifyTrackInfo.fromAppleScriptOutput(result)
     }
 }
 

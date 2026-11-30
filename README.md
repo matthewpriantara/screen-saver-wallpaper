@@ -1,19 +1,25 @@
 # screenSaverReCreate — GlassFlipClock
 
-Custom macOS Screen Saver (`.saver`) dengan kartu jam **3D Glassmorphism** dan efek lipatan **3D Flip** untuk **Jam, Menit, dan Detik**, di atas background wallpaper desktop aktif.
+Custom macOS Screen Saver (`.saver`) bergaya **3D Frosted Glassmorphism** tanpa garis tengah dengan transisi angka mulus, background soft-blur wallpaper desktop aktif, dan pill **Spotify Now Playing** (read-only).
 
 ## Fitur
-- **Wallpaper Background Sync:** Otomatis menyalin wallpaper desktop aktif saat build ke dalam bundle `.saver` (kompatibel dengan App Sandbox `WallpaperLegacyExtension.appex`), plus dukungan memilih gambar custom di menu `Configure...`.
-- **3D Glassmorphism Flip Cards:** Kartu kaca transparan berlapis dengan specular sheen, beveled border, bayangan 3D, dan animasi flip perspektif (`CATransform3D` dengan `m34`) saat **jam, menit, dan detik** berubah.
-- **Pengaturan Lengkap (`Configure...`):**
-  - Format waktu **12-Hour (AM/PM)** atau **24-Hour**
-  - **4 Preset Tema Kaca:** Clear Frost, Obsidian Smoke, Warm Amber, Ocean Glass
-  - **3 Mode Background:** Wallpaper (Sharp), Wallpaper (Soft Blur), Wallpaper (Dark Dimmed)
-  - Toggle kartu **Detik** dan header **Tanggal**
-  - Custom **Signature** teks di bawah jam
+- **Wallpaper Background Sync & Soft Blur:** Otomatis menyalin wallpaper desktop aktif saat build ke dalam bundle `.saver` (kompatibel dengan App Sandbox `WallpaperLegacyExtension.appex`), default memakai **Soft Blur** ringan yang bisa diubah di `Configure...`, plus pemilihan gambar custom.
+- **Seamless 3D Glass Panels (Tanpa Garis Tengah):** Tiga panel kaca translusen dengan diagonal specular sheen, bevel tepi atas/bawah, dan bayangan 3D tanpa garis lipatan tengah.
+- **3 Gaya Transisi Elegan:**
+  - **Depth Slide (Elegant)** *(default)*
+  - **Soft Dissolve**
+  - **Subtle 3D Tilt**
+- **Spotify Now Playing Pill (Read-Only):** Menampilkan judul lagu, artis, dan status playing/paused di dalam pill kaca di bawah jam (terima update real-time `PlaybackStateChanged`, serta langsung tersinkron saat dipicu lewat Raycast Script Command).
+- **Pengaturan Lengkap (`Configure...`):** Format **12h/24h**, **4 Preset Tema Kaca**, **3 Mode Background**, toggle kartu **Detik**, **Tanggal**, **Spotify Now Playing**, serta custom **Signature**.
 
 ## Cara Build & Install
 ```bash
 bash scripts/build.sh
 ```
-Setelah selesai, buka **System Settings → Screen Saver** dan pilih **GlassFlipClock** (atau jalankan `open build/PreviewRunner.app` untuk preview langsung di jendela macOS).
+Setelah selesai, buka **System Settings → Wallpaper → Screen Saver...** dan pilih **GlassFlipClock** di kategori *Other*, atau jalankan `open build/PreviewRunner.app` untuk preview interaktif dalam jendela biasa.
+
+## Integrasi Raycast (`Glass Lock Screen`)
+Folder [raycast/](raycast/glass-lock.sh) berisi Script Command `Glass Lock Screen` yang langsung menyalakan **GlassFlipClock.saver** (otomatis mengunci Mac jika *Require password after screen saver begins* = *Immediately*) sekaligus menyinkronkan lagu Spotify yang sedang diputar:
+1. Buka **Raycast → Settings (`⌘,`) → Extensions → Script Commands**.
+2. Klik **`+` → Add Directories** dan pilih folder `raycast/` di repo ini.
+3. Pasang hotkey favoritmu (misalnya **`⌃⌥Q`** atau **`⌘⇧L`**) pada command **`Glass Lock Screen`**.

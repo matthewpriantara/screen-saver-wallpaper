@@ -114,6 +114,9 @@ struct GlassFlipClockTestRunner {
             "Player State": "Playing"
         ])
         assertEqual(playing, SpotifyTrackInfo(title: "Midnight City", artist: "M83", album: "Hurry Up", isPlaying: true), "playing track parsed")
+        if let roundtrip = playing?.toNotificationUserInfo() {
+            assertEqual(SpotifyTrackInfo.fromNotificationUserInfo(roundtrip), playing, "track notification payload roundtrips")
+        }
 
         let paused = SpotifyTrackInfo.fromNotificationUserInfo([
             "Name": "Baby - 80s Remix",

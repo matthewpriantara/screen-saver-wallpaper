@@ -134,6 +134,8 @@ cat > "$PREVIEW_APP/Contents/Info.plist" <<'PLIST'
     <string>1.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>GlassFlipClock reads the currently playing Spotify track title and artist to display in the glass Now Playing pill.</string>
 </dict>
 </plist>
 PLIST

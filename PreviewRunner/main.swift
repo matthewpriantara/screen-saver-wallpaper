@@ -68,12 +68,54 @@ struct PreviewRunnerMain {
             let outPath = args[idx + 1]
             exit(renderSnapshot(to: outPath))
         }
+        if args.contains("--lock-with-spotify") {
+            exit(launchScreenSaverWithSpotifySync())
+        }
+        if args.contains("--print-spotify-sync") {
+            let track = SpotifyPlaybackMonitor.fetchCurrentTrackUnsandboxed()
+            print("SpotifySyncProbe:", track?.toNotificationUserInfo() ?? [:])
+            exit(0)
+        }
 
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let delegate = PreviewAppDelegate()
         app.delegate = delegate
         app.run()
+    }
+
+    static func launchScreenSaverWithSpotifySync() -> Int32 {
+        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        let track = SpotifyPlaybackMonitor.fetchCurrentTrackUnsandboxed()
+        let engineURL = URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+
+        NSWorkspace.shared.openApplication(at: engineURL, configuration: config) { _, err in
+            if let err = err {
+                fputs("Failed to launch ScreenSaverEngine: \(err)\n", stderr)
+            }
+        }
+
+        if let payload = track?.toNotificationUserInfo() {
+            let dnc = DistributedNotificationCenter.default()
+            for delay in [0.5, 1.3, 2.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    dnc.postNotificationName(
+                        SpotifyPlaybackMonitor.syncNotification,
+                        object: nil,
+                        userInfo: payload,
+                        deliverImmediately: true
+                    )
+                }
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(2.6))
+        } else {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        }
+        return 0
     }
 
     static func verifyBundle(at path: String) -> Int32 {
