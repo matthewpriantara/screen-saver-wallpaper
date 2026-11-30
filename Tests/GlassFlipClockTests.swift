@@ -113,9 +113,15 @@ struct GlassFlipClockTestRunner {
             "Album": "Hurry Up",
             "Player State": "Playing"
         ])
-        assertEqual(playing, SpotifyTrackInfo(title: "Midnight City", artist: "M83", album: "Hurry Up", isPlaying: true), "playing track parsed")
+        assertEqual(playing, SpotifyTrackInfo(source: .spotify, title: "Midnight City", artist: "M83", album: "Hurry Up", isPlaying: true), "playing track parsed")
         if let roundtrip = playing?.toNotificationUserInfo() {
             assertEqual(SpotifyTrackInfo.fromNotificationUserInfo(roundtrip), playing, "track notification payload roundtrips")
+        }
+
+        let yt = SpotifyTrackInfo.fromYouTubeTab(title: "(2) Fly-day Chinatown (Live at Tokyo Dome) - Yasuha - YouTube", url: "https://www.youtube.com/watch?v=abc123")
+        assertEqual(yt, SpotifyTrackInfo(source: .youtube, title: "Fly-day Chinatown (Live at Tokyo Dome) - Yasuha", artist: "YouTube", album: "", isPlaying: true), "YouTube tab title preserves full title & strips prefix/suffix")
+        if let ytPayload = yt?.toNotificationUserInfo() {
+            assertEqual(SpotifyTrackInfo.fromNotificationUserInfo(ytPayload), yt, "YouTube notification payload roundtrips source")
         }
 
         let paused = SpotifyTrackInfo.fromNotificationUserInfo([

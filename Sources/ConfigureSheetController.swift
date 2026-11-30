@@ -9,7 +9,7 @@ public final class ConfigureSheetController: NSObject {
     private let timeFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let showSecondsCheck = NSButton(checkboxWithTitle: "Show Seconds Card", target: nil, action: nil)
     private let showDateCheck = NSButton(checkboxWithTitle: "Show Date Header", target: nil, action: nil)
-    private let showSpotifyCheck = NSButton(checkboxWithTitle: "Show Spotify Now Playing", target: nil, action: nil)
+    private let showSpotifyCheck = NSButton(checkboxWithTitle: "Show Now Playing Pill (Spotify / YouTube)", target: nil, action: nil)
     private let themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let transitionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let backgroundModePopup = NSPopUpButton(frame: .zero, pullsDown: false)

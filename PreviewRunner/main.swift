@@ -171,7 +171,25 @@ struct PreviewRunnerMain {
         cal.timeZone = .current
         let sampleDate = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 21, minute: 45, second: 38)) ?? Date()
         saver.updateClock(for: sampleDate, animated: false)
-        saver.updateNowPlaying(SpotifyTrackInfo(title: "Fly-day Chinatown (2024 Acoustic Mix)", artist: "Yasuha & City Pop Ensemble", album: "", isPlaying: true))
+        let sampleTrack: SpotifyTrackInfo
+        if CommandLine.arguments.contains("--youtube") {
+            sampleTrack = SpotifyTrackInfo(
+                source: .youtube,
+                title: "Fly-day Chinatown (Live at Nippon Budokan) - Yasuha",
+                artist: "YouTube",
+                album: "",
+                isPlaying: true
+            )
+        } else {
+            sampleTrack = SpotifyTrackInfo(
+                source: .spotify,
+                title: "Fly-day Chinatown (2024 Acoustic Mix)",
+                artist: "Yasuha & City Pop Ensemble",
+                album: "",
+                isPlaying: true
+            )
+        }
+        saver.updateNowPlaying(sampleTrack)
         saver.layoutSubtreeIfNeeded()
 
         guard let rep = saver.bitmapImageRepForCachingDisplay(in: rect) else {

@@ -96,6 +96,15 @@ if [[ -f "$DEFAULT_WP_JPG" ]]; then
   cp "$DEFAULT_WP_JPG" "$SAVER_DIR/Contents/Resources/default-wallpaper.jpg"
 fi
 
+if [[ -f "/Applications/Spotify.app/Contents/Resources/AppIcon.icns" ]]; then
+  sips -z 64 64 -s format png "/Applications/Spotify.app/Contents/Resources/AppIcon.icns" --out "$BUILD_DIR/spotify-icon.png" >/dev/null
+  cp "$BUILD_DIR/spotify-icon.png" "$SAVER_DIR/Contents/Resources/spotify-icon.png"
+fi
+if [[ -f "/System/Applications/Music.app/Contents/Resources/AppIcon.icns" ]]; then
+  sips -z 64 64 -s format png "/System/Applications/Music.app/Contents/Resources/AppIcon.icns" --out "$BUILD_DIR/music-icon.png" >/dev/null
+  cp "$BUILD_DIR/music-icon.png" "$SAVER_DIR/Contents/Resources/music-icon.png"
+fi
+
 echo "==> 4. Validating plist & ad-hoc signing..."
 plutil -lint "$SAVER_DIR/Contents/Info.plist"
 codesign --force --deep --sign - "$SAVER_DIR"
@@ -141,6 +150,12 @@ cat > "$PREVIEW_APP/Contents/Info.plist" <<'PLIST'
 PLIST
 if [[ -f "$DEFAULT_WP_JPG" ]]; then
   cp "$DEFAULT_WP_JPG" "$PREVIEW_APP/Contents/Resources/default-wallpaper.jpg"
+fi
+if [[ -f "$BUILD_DIR/spotify-icon.png" ]]; then
+  cp "$BUILD_DIR/spotify-icon.png" "$PREVIEW_APP/Contents/Resources/spotify-icon.png"
+fi
+if [[ -f "$BUILD_DIR/music-icon.png" ]]; then
+  cp "$BUILD_DIR/music-icon.png" "$PREVIEW_APP/Contents/Resources/music-icon.png"
 fi
 
 echo "==> 6. Installing to $INSTALL_DIR..."

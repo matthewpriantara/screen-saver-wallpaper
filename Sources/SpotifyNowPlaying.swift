@@ -1,21 +1,47 @@
 import AppKit
 import QuartzCore
 
-/// Snapshot of Spotify playback metadata observed from Spotify's notifications or AppleScript.
+/// Identifies which media application produced the currently displayed track.
+public enum MediaSource: String, Equatable {
+    case spotify = "spotify"
+    case youtube = "youtube"
+    case appleMusic = "appleMusic"
+
+    public var displayName: String {
+        switch self {
+        case .spotify: return "Spotify"
+        case .youtube: return "YouTube"
+        case .appleMusic: return "Music"
+        }
+    }
+}
+
+/// Snapshot of active media playback metadata observed from Spotify, Apple Music, or YouTube.
 public struct SpotifyTrackInfo: Equatable {
+    public let source: MediaSource
     public let title: String
     public let artist: String
     public let album: String
     public let isPlaying: Bool
 
-    public init(title: String, artist: String, album: String, isPlaying: Bool) {
+    public init(
+        source: MediaSource = .spotify,
+        title: String,
+        artist: String,
+        album: String,
+        isPlaying: Bool
+    ) {
+        self.source = source
         self.title = title
         self.artist = artist
         self.album = album
         self.isPlaying = isPlaying
     }
 
-    public static func fromNotificationUserInfo(_ userInfo: [AnyHashable: Any]) -> SpotifyTrackInfo? {
+    public static func fromNotificationUserInfo(
+        _ userInfo: [AnyHashable: Any],
+        defaultSource: MediaSource = .spotify
+    ) -> SpotifyTrackInfo? {
         let rawState = (userInfo["Player State"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if rawState.caseInsensitiveCompare("Stopped") == .orderedSame {
             return nil
@@ -24,13 +50,15 @@ public struct SpotifyTrackInfo: Equatable {
               !title.isEmpty else {
             return nil
         }
+        let sourceRaw = (userInfo["Source"] as? String) ?? defaultSource.rawValue
+        let source = MediaSource(rawValue: sourceRaw) ?? defaultSource
         let artist = (userInfo["Artist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let album = (userInfo["Album"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let playing = (rawState.caseInsensitiveCompare("Playing") == .orderedSame)
-        return SpotifyTrackInfo(title: title, artist: artist, album: album, isPlaying: playing)
+        return SpotifyTrackInfo(source: source, title: title, artist: artist, album: album, isPlaying: playing)
     }
 
-    static func fromAppleScriptOutput(_ output: String) -> SpotifyTrackInfo? {
+    static func fromAppleScriptOutput(_ output: String, source: MediaSource = .spotify) -> SpotifyTrackInfo? {
         let parts = output.components(separatedBy: "||")
         guard parts.count >= 3 else { return nil }
         let state = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -42,11 +70,42 @@ public struct SpotifyTrackInfo: Equatable {
         let artist = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
         let album = parts.count >= 4 ? parts[3].trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let playing = (state.caseInsensitiveCompare("playing") == .orderedSame)
-        return SpotifyTrackInfo(title: title, artist: artist, album: album, isPlaying: playing)
+        return SpotifyTrackInfo(source: source, title: title, artist: artist, album: album, isPlaying: playing)
+    }
+
+    /// Parses a browser YouTube / YouTube Music tab title and URL into a full non-truncated track entry.
+    public static func fromYouTubeTab(title rawTitle: String, url rawURL: String) -> SpotifyTrackInfo? {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Strip leading browser notification count such as "(2) ".
+        var clean = trimmed
+        if clean.hasPrefix("("), let closeIdx = clean.firstIndex(of: ")"),
+           clean[clean.index(after: clean.startIndex)..<closeIdx].allSatisfy({ $0.isNumber }) {
+            clean = String(clean[clean.index(after: closeIdx)...]).trimmingCharacters(in: .whitespaces)
+        }
+
+        let isYouTubeMusic = rawURL.lowercased().contains("music.youtube.com")
+        for suffix in [" - YouTube Music", " - YouTube"] {
+            if clean.hasSuffix(suffix) {
+                clean = String(clean.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        guard !clean.isEmpty, clean != "YouTube", clean != "YouTube Music" else { return nil }
+
+        return SpotifyTrackInfo(
+            source: .youtube,
+            title: clean,
+            artist: isYouTubeMusic ? "YouTube Music" : "YouTube",
+            album: "",
+            isPlaying: true
+        )
     }
 
     public func toNotificationUserInfo() -> [AnyHashable: Any] {
         return [
+            "Source": source.rawValue,
             "Name": title,
             "Artist": artist,
             "Album": album,
@@ -55,12 +114,16 @@ public struct SpotifyTrackInfo: Equatable {
     }
 }
 
-/// Read-only Spotify playback observer. Uses `DistributedNotificationCenter` everywhere
-/// (safe inside `.saver` App Sandbox) and polls initial state via AppleScript only when unsandboxed.
+/// Read-only media playback observer supporting Spotify, Apple Music, and YouTube.
+/// Uses `DistributedNotificationCenter` everywhere (safe inside `.saver` App Sandbox) and polls
+/// Spotify, Music, and open Safari/Chrome YouTube tabs directly when running unsandboxed.
 public final class SpotifyPlaybackMonitor {
     public static let spotifyNotification = NSNotification.Name("com.spotify.client.PlaybackStateChanged")
+    public static let appleMusicNotification = NSNotification.Name("com.apple.Music.playerInfo")
     public static let syncNotification = NSNotification.Name("com.matthewpriantara.glassflipclock.SpotifyTrackSync")
+
     private var observers: [NSObjectProtocol] = []
+    private var pollTimer: Timer?
     private var lastDeliveredTrack: SpotifyTrackInfo?
     private var hasDelivered = false
     private let onUpdate: (SpotifyTrackInfo?) -> Void
@@ -76,39 +139,56 @@ public final class SpotifyPlaybackMonitor {
     public func start() {
         guard observers.isEmpty else { return }
         let dnc = DistributedNotificationCenter.default()
-        for name in [Self.spotifyNotification, Self.syncNotification] {
+        let subscriptions: [(NSNotification.Name, MediaSource)] = [
+            (Self.spotifyNotification, .spotify),
+            (Self.appleMusicNotification, .appleMusic),
+            (Self.syncNotification, .spotify)
+        ]
+
+        for (name, defaultSource) in subscriptions {
             let obs = dnc.addObserver(
                 forName: name,
                 object: nil,
                 queue: .main,
                 using: { [weak self] note in
-                    let info = note.userInfo.flatMap { SpotifyTrackInfo.fromNotificationUserInfo($0) }
+                    let info = note.userInfo.flatMap {
+                        SpotifyTrackInfo.fromNotificationUserInfo($0, defaultSource: defaultSource)
+                    }
                     self?.deliverIfChanged(info)
                 }
             )
             observers.append(obs)
         }
 
-        // ScreenSaver ExtensionKit hosts run sandboxed without AppleEvents permission for Spotify,
-        // so only query initial Spotify track state directly when running unsandboxed (e.g. PreviewRunner).
+        // ScreenSaver ExtensionKit hosts run sandboxed without AppleEvents permission,
+        // so only query players & browser YouTube tabs directly when running unsandboxed.
         if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let track = Self.fetchCurrentTrackUnsandboxed()
-                DispatchQueue.main.async {
-                    if let track = track {
-                        self?.deliverIfChanged(track)
-                    }
-                }
+            refreshUnsandboxedAsync()
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+                self?.refreshUnsandboxedAsync()
             }
         }
     }
 
     public func stop() {
+        pollTimer?.invalidate()
+        pollTimer = nil
         let dnc = DistributedNotificationCenter.default()
         for obs in observers {
             dnc.removeObserver(obs)
         }
         observers.removeAll()
+    }
+
+    private func refreshUnsandboxedAsync() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let track = Self.fetchCurrentTrackUnsandboxed()
+            DispatchQueue.main.async {
+                if let track = track {
+                    self?.deliverIfChanged(track)
+                }
+            }
+        }
     }
 
     private func deliverIfChanged(_ track: SpotifyTrackInfo?) {
@@ -120,31 +200,118 @@ public final class SpotifyPlaybackMonitor {
         onUpdate(track)
     }
 
-    /// Reads current Spotify track info via AppleScript when running outside App Sandbox.
+    /// Reads active media across Spotify, Apple Music, and running browser YouTube tabs (unsandboxed only).
     public static func fetchCurrentTrackUnsandboxed() -> SpotifyTrackInfo? {
-        let source = """
-        if application "Spotify" is running then
-            tell application "Spotify"
-                set playbackStatus to (player state as string)
-                if playbackStatus is "stopped" then
-                    return ""
-                end if
-                return playbackStatus & "||" & (name of current track) & "||" & (artist of current track) & "||" & (album of current track)
-            end tell
-        end if
-        return ""
-        """
+        let spotify = queryMediaPlayer(bundleID: "com.spotify.client", appName: "Spotify", source: .spotify)
+        if let spotify = spotify, spotify.isPlaying {
+            return spotify
+        }
+
+        let music = queryMediaPlayer(bundleID: "com.apple.Music", appName: "Music", source: .appleMusic)
+        if let music = music, music.isPlaying {
+            return music
+        }
+
+        if let youtube = queryBrowserYouTube() {
+            return youtube
+        }
+
+        return spotify ?? music
+    }
+
+    private static func isAppRunning(bundleID: String) -> Bool {
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    private static func runAppleScript(_ source: String) -> String {
         var err: NSDictionary?
         let script = NSAppleScript(source: source)
-        let result = script?.executeAndReturnError(&err).stringValue ?? ""
-        if let err = err {
-            fputs("Spotify AppleScript error: \(err)\n", stderr)
+        return script?.executeAndReturnError(&err).stringValue ?? ""
+    }
+
+    private static func queryMediaPlayer(bundleID: String, appName: String, source: MediaSource) -> SpotifyTrackInfo? {
+        guard isAppRunning(bundleID: bundleID) else { return nil }
+        let script = """
+        tell application "\(appName)"
+            set playbackStatus to (player state as string)
+            if playbackStatus is "stopped" then
+                return ""
+            end if
+            return playbackStatus & "||" & (name of current track) & "||" & (artist of current track) & "||" & (album of current track)
+        end tell
+        """
+        return SpotifyTrackInfo.fromAppleScriptOutput(runAppleScript(script), source: source)
+    }
+
+    private static func queryBrowserYouTube() -> SpotifyTrackInfo? {
+        let candidates: [(bundleID: String, appName: String, isSafari: Bool)] = [
+            ("com.apple.Safari", "Safari", true),
+            ("com.google.Chrome", "Google Chrome", false),
+            ("com.brave.Browser", "Brave Browser", false),
+            ("company.thebrowser.Browser", "Arc", false)
+        ]
+
+        for candidate in candidates where isAppRunning(bundleID: candidate.bundleID) {
+            let script: String
+            if candidate.isSafari {
+                script = """
+                tell application "Safari"
+                    if (count of windows) > 0 then
+                        try
+                            set ct to current tab of front window
+                            set u to URL of ct
+                            if u contains "youtube.com/watch" or u contains "music.youtube.com" then
+                                return (name of ct) & "||" & u
+                            end if
+                        end try
+                        repeat with w in windows
+                            repeat with t in tabs of w
+                                set u to URL of t
+                                if u contains "youtube.com/watch" or u contains "music.youtube.com" then
+                                    return (name of t) & "||" & u
+                                end if
+                            end repeat
+                        end repeat
+                    end if
+                end tell
+                return ""
+                """
+            } else {
+                script = """
+                tell application "\(candidate.appName)"
+                    if (count of windows) > 0 then
+                        try
+                            set ct to active tab of front window
+                            set u to URL of ct
+                            if u contains "youtube.com/watch" or u contains "music.youtube.com" then
+                                return (title of ct) & "||" & u
+                            end if
+                        end try
+                        repeat with w in windows
+                            repeat with t in tabs of w
+                                set u to URL of t
+                                if u contains "youtube.com/watch" or u contains "music.youtube.com" then
+                                    return (title of t) & "||" & u
+                                end if
+                            end repeat
+                        end repeat
+                    end if
+                end tell
+                return ""
+                """
+            }
+
+            let out = runAppleScript(script)
+            let parts = out.components(separatedBy: "||")
+            if parts.count >= 2, let track = SpotifyTrackInfo.fromYouTubeTab(title: parts[0], url: parts[1]) {
+                return track
+            }
         }
-        return SpotifyTrackInfo.fromAppleScriptOutput(result)
+        return nil
     }
 }
 
-/// Frosted glass capsule pill showing the active Spotify song & playback status below the clock.
+/// Frosted glass capsule pill showing the active media app icon, full track title, and artist.
 public final class SpotifyGlassPillView: NSView {
     private let glassLayerView = NSView(frame: .zero)
     private let gradientLayer = CAGradientLayer()
@@ -208,13 +375,14 @@ public final class SpotifyGlassPillView: NSView {
         let effectiveFontSize: CGFloat
         let trailingReserve: CGFloat
         let leadingTextX: CGFloat
+        let iconSize: CGFloat
     }
 
     private func resolveLayout(for track: SpotifyTrackInfo, maxWidth: CGFloat) -> ResolvedLayout {
         let clampedMaxW = max(240.0, maxWidth)
-        let padLeft: CGFloat = 14.0
-        let dotDiameter: CGFloat = 8.0
-        let leadingTextX = padLeft + dotDiameter + 9.0
+        let padLeft: CGFloat = 11.0
+        let iconSize: CGFloat = 20.0
+        let leadingTextX = padLeft + iconSize + 9.0
         let pausedReserve: CGFloat = track.isPlaying ? 14.0 : 66.0
         let chromeW = leadingTextX + pausedReserve
 
@@ -227,20 +395,21 @@ public final class SpotifyGlassPillView: NSView {
             let singleStr = makeSingleLineSummary(for: track, size: candidate)
             let measured = singleStr.size()
             if ceil(measured.width) + chromeW <= clampedMaxW {
-                let w = max(180.0, ceil(measured.width) + chromeW)
-                let h = max(34.0, ceil(measured.height) + 14.0)
+                let w = max(188.0, ceil(measured.width) + chromeW)
+                let h = max(36.0, ceil(measured.height) + 14.0)
                 return ResolvedLayout(
                     size: NSSize(width: w, height: h),
                     text: singleStr,
                     textSize: measured,
                     effectiveFontSize: candidate,
                     trailingReserve: pausedReserve,
-                    leadingTextX: leadingTextX
+                    leadingTextX: leadingTextX,
+                    iconSize: iconSize
                 )
             }
         }
 
-        // Fall back to clean full wrapping so full title & artist are never truncated.
+        // Fall back to clean wrapping so the full title & vocalist are never truncated.
         let availTextW = max(120.0, clampedMaxW - chromeW)
         let wrappedStr = makeWrappedSummary(for: track, size: minSingleLineFont)
         let boundsRect = wrappedStr.boundingRect(
@@ -248,21 +417,22 @@ public final class SpotifyGlassPillView: NSView {
             options: [.usesLineFragmentOrigin]
         )
         let measured = NSSize(width: ceil(boundsRect.width), height: ceil(boundsRect.height))
-        let w = min(clampedMaxW, max(200.0, measured.width + chromeW))
-        let h = max(36.0, measured.height + 16.0)
+        let w = min(clampedMaxW, max(204.0, measured.width + chromeW))
+        let h = max(38.0, measured.height + 16.0)
         return ResolvedLayout(
             size: NSSize(width: w, height: h),
             text: wrappedStr,
             textSize: measured,
             effectiveFontSize: minSingleLineFont,
             trailingReserve: pausedReserve,
-            leadingTextX: leadingTextX
+            leadingTextX: leadingTextX,
+            iconSize: iconSize
         )
     }
 
     public func preferredSize(maxWidth: CGFloat) -> NSSize {
         guard let track = track else {
-            return NSSize(width: 220, height: 34.0)
+            return NSSize(width: 220, height: 36.0)
         }
         return resolveLayout(for: track, maxWidth: maxWidth).size
     }
@@ -344,6 +514,95 @@ public final class SpotifyGlassPillView: NSView {
         return str
     }
 
+    private static func loadBundledIcon(named resourceName: String) -> NSImage? {
+        for bundle in [Bundle(for: SpotifyGlassPillView.self), Bundle.main] {
+            if let url = bundle.url(forResource: resourceName, withExtension: "png"),
+               let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        return nil
+    }
+
+    private func drawAppIcon(for source: MediaSource, in rect: NSRect, isPlaying: Bool) {
+        NSGraphicsContext.saveGraphicsState()
+        let cornerRadius = floor(rect.width * 0.27)
+        let clipPath = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+        clipPath.addClip()
+
+        let alpha: CGFloat = isPlaying ? 1.0 : 0.72
+        let bundledName: String? = (source == .spotify) ? "spotify-icon" : (source == .appleMusic ? "music-icon" : nil)
+
+        if let name = bundledName, let img = Self.loadBundledIcon(named: name) {
+            img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+        } else {
+            drawVectorBadge(for: source, in: rect, alpha: alpha)
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor(white: 1.0, alpha: isPlaying ? 0.24 : 0.14).setStroke()
+        let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), xRadius: cornerRadius, yRadius: cornerRadius)
+        ring.lineWidth = 0.7
+        ring.stroke()
+    }
+
+    private func drawVectorBadge(for source: MediaSource, in rect: NSRect, alpha: CGFloat) {
+        switch source {
+        case .spotify:
+            NSColor(calibratedRed: 0.11, green: 0.73, blue: 0.33, alpha: alpha).setFill()
+            NSBezierPath(rect: rect).fill()
+
+            NSColor(white: 0.08, alpha: alpha).setStroke()
+            let arcs: [(CGFloat, CGFloat)] = [(0.62, 0.26), (0.48, 0.22), (0.35, 0.18)]
+            for (yRatio, halfSpan) in arcs {
+                let p = NSBezierPath()
+                p.lineCapStyle = .round
+                p.lineWidth = max(1.3, rect.width * 0.09)
+                let y = rect.minY + rect.height * yRatio
+                let x0 = rect.midX - rect.width * halfSpan
+                let x1 = rect.midX + rect.width * halfSpan
+                p.move(to: NSPoint(x: x0, y: y - 0.5))
+                p.curve(
+                    to: NSPoint(x: x1, y: y - 1.2),
+                    controlPoint1: NSPoint(x: rect.midX - rect.width * (halfSpan * 0.3), y: y + 1.5),
+                    controlPoint2: NSPoint(x: rect.midX + rect.width * (halfSpan * 0.35), y: y + 1.1)
+                )
+                p.stroke()
+            }
+
+        case .youtube:
+            NSColor(calibratedRed: 0.96, green: 0.05, blue: 0.14, alpha: alpha).setFill()
+            NSBezierPath(rect: rect).fill()
+
+            NSColor(white: 1.0, alpha: alpha).setFill()
+            let tri = NSBezierPath()
+            let r = rect.insetBy(dx: rect.width * 0.31, dy: rect.height * 0.28)
+            tri.move(to: NSPoint(x: r.minX + 0.5, y: r.minY))
+            tri.line(to: NSPoint(x: r.minX + 0.5, y: r.maxY))
+            tri.line(to: NSPoint(x: r.maxX + 0.5, y: r.midY))
+            tri.close()
+            tri.fill()
+
+        case .appleMusic:
+            NSColor(calibratedRed: 0.98, green: 0.22, blue: 0.36, alpha: alpha).setFill()
+            NSBezierPath(rect: rect).fill()
+
+            NSColor(white: 1.0, alpha: alpha).setFill()
+            NSColor(white: 1.0, alpha: alpha).setStroke()
+            let stemX = rect.midX - rect.width * 0.08
+            let headR = rect.width * 0.14
+            NSBezierPath(ovalIn: NSRect(x: stemX - headR, y: rect.minY + rect.height * 0.22, width: headR * 1.4, height: headR * 1.1)).fill()
+            let stem = NSBezierPath()
+            stem.lineWidth = max(1.4, rect.width * 0.09)
+            stem.lineCapStyle = .round
+            stem.move(to: NSPoint(x: stemX + headR * 0.25, y: rect.minY + rect.height * 0.28))
+            stem.line(to: NSPoint(x: stemX + headR * 0.25, y: rect.maxY - rect.height * 0.24))
+            stem.line(to: NSPoint(x: rect.midX + rect.width * 0.22, y: rect.maxY - rect.height * 0.30))
+            stem.stroke()
+        }
+    }
+
     private func redrawContent() {
         guard let track = track, bounds.width > 20, bounds.height > 16 else {
             contentLayer.contents = nil
@@ -371,18 +630,13 @@ public final class SpotifyGlassPillView: NSView {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 
-        let dotDiameter: CGFloat = 8.0
-        let dotRect = NSRect(
-            x: 14.0,
-            y: (bounds.height - dotDiameter) * 0.5,
-            width: dotDiameter,
-            height: dotDiameter
+        let iconRect = NSRect(
+            x: 11.0,
+            y: (bounds.height - resolved.iconSize) * 0.5,
+            width: resolved.iconSize,
+            height: resolved.iconSize
         )
-        let accentColor = track.isPlaying
-            ? NSColor(calibratedRed: 0.11, green: 0.73, blue: 0.33, alpha: 1.0)
-            : NSColor(white: 0.72, alpha: 0.65)
-        accentColor.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
+        drawAppIcon(for: track.source, in: iconRect, isPlaying: track.isPlaying)
 
         if !track.isPlaying {
             let tagFont = NSFont.systemFont(ofSize: max(9.5, floor(resolved.effectiveFontSize * 0.72)), weight: .semibold)
