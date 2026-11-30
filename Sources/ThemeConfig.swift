@@ -106,6 +106,7 @@ public final class ClockSettings {
         static let use24Hour = "use24Hour"
         static let showSeconds = "showSeconds"
         static let showDate = "showDate"
+        static let showSpotifyNowPlaying = "showSpotifyNowPlaying"
         static let theme = "theme"
         static let transitionStyle = "transitionStyle"
         static let backgroundMode = "backgroundMode"
@@ -118,6 +119,7 @@ public final class ClockSettings {
     public var use24Hour: Bool
     public var showSeconds: Bool
     public var showDate: Bool
+    public var showSpotifyNowPlaying: Bool
     public var theme: GlassTheme
     public var transitionStyle: ClockTransitionStyle
     public var backgroundMode: BackgroundMode
@@ -134,6 +136,7 @@ public final class ClockSettings {
             Keys.use24Hour: false,
             Keys.showSeconds: true,
             Keys.showDate: true,
+            Keys.showSpotifyNowPlaying: true,
             Keys.theme: GlassTheme.clearFrost.rawValue,
             Keys.transitionStyle: ClockTransitionStyle.depthSlide.rawValue,
             Keys.backgroundMode: BackgroundMode.softBlur.rawValue,
@@ -143,6 +146,7 @@ public final class ClockSettings {
         self.use24Hour = defaults.bool(forKey: Keys.use24Hour)
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
+        self.showSpotifyNowPlaying = defaults.bool(forKey: Keys.showSpotifyNowPlaying)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
         self.transitionStyle = ClockTransitionStyle(rawValue: defaults.integer(forKey: Keys.transitionStyle)) ?? .depthSlide
         self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
@@ -155,6 +159,7 @@ public final class ClockSettings {
         self.use24Hour = defaults.bool(forKey: Keys.use24Hour)
         self.showSeconds = defaults.bool(forKey: Keys.showSeconds)
         self.showDate = defaults.bool(forKey: Keys.showDate)
+        self.showSpotifyNowPlaying = defaults.bool(forKey: Keys.showSpotifyNowPlaying)
         self.theme = GlassTheme(rawValue: defaults.integer(forKey: Keys.theme)) ?? .clearFrost
         self.transitionStyle = ClockTransitionStyle(rawValue: defaults.integer(forKey: Keys.transitionStyle)) ?? .depthSlide
         self.backgroundMode = BackgroundMode(rawValue: defaults.integer(forKey: Keys.backgroundMode)) ?? .softBlur
@@ -166,6 +171,7 @@ public final class ClockSettings {
         defaults.set(use24Hour, forKey: Keys.use24Hour)
         defaults.set(showSeconds, forKey: Keys.showSeconds)
         defaults.set(showDate, forKey: Keys.showDate)
+        defaults.set(showSpotifyNowPlaying, forKey: Keys.showSpotifyNowPlaying)
         defaults.set(theme.rawValue, forKey: Keys.theme)
         defaults.set(transitionStyle.rawValue, forKey: Keys.transitionStyle)
         defaults.set(backgroundMode.rawValue, forKey: Keys.backgroundMode)

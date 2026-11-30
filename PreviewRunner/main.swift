@@ -129,6 +129,7 @@ struct PreviewRunnerMain {
         cal.timeZone = .current
         let sampleDate = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 21, minute: 45, second: 38)) ?? Date()
         saver.updateClock(for: sampleDate, animated: false)
+        saver.updateNowPlaying(SpotifyTrackInfo(title: "Baby - 80s Remix", artist: "Michael Blue", album: "", isPlaying: true))
         saver.layoutSubtreeIfNeeded()
 
         guard let rep = saver.bitmapImageRepForCachingDisplay(in: rect) else {

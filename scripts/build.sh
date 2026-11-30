@@ -12,9 +12,11 @@ mkdir -p "$BUILD_DIR"
 echo "==> 1. Running unit tests..."
 swiftc \
   "$ROOT_DIR/Sources/ThemeConfig.swift" \
+  "$ROOT_DIR/Sources/SpotifyNowPlaying.swift" \
   "$ROOT_DIR/Tests/GlassFlipClockTests.swift" \
   -framework AppKit \
   -framework ScreenSaver \
+  -framework QuartzCore \
   -o "$BUILD_DIR/GlassFlipClockTests"
 "$BUILD_DIR/GlassFlipClockTests"
 
@@ -51,6 +53,7 @@ mkdir -p "$SAVER_DIR/Contents/MacOS" "$SAVER_DIR/Contents/Resources"
 SOURCES=(
   "$ROOT_DIR/Sources/ThemeConfig.swift"
   "$ROOT_DIR/Sources/GlassFlipCardView.swift"
+  "$ROOT_DIR/Sources/SpotifyNowPlaying.swift"
   "$ROOT_DIR/Sources/GlassFlipClockView.swift"
   "$ROOT_DIR/Sources/ConfigureSheetController.swift"
 )

@@ -9,6 +9,7 @@ public final class ConfigureSheetController: NSObject {
     private let timeFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let showSecondsCheck = NSButton(checkboxWithTitle: "Show Seconds Card", target: nil, action: nil)
     private let showDateCheck = NSButton(checkboxWithTitle: "Show Date Header", target: nil, action: nil)
+    private let showSpotifyCheck = NSButton(checkboxWithTitle: "Show Spotify Now Playing", target: nil, action: nil)
     private let themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let transitionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let backgroundModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -18,7 +19,7 @@ public final class ConfigureSheetController: NSObject {
     public init(settings: ClockSettings) {
         self.settings = settings
         self.window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 406),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 428),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -31,7 +32,7 @@ public final class ConfigureSheetController: NSObject {
     }
 
     private func buildUI() {
-        let content = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 440, height: 406))
+        let content = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 440, height: 428))
         window.contentView = content
 
         timeFormatPopup.addItems(withTitles: ["12-Hour (AM/PM)", "24-Hour"])
@@ -73,7 +74,7 @@ public final class ConfigureSheetController: NSObject {
         wallpaperCol.alignment = .leading
         wallpaperCol.spacing = 4
 
-        let togglesCol = NSStackView(views: [showSecondsCheck, showDateCheck])
+        let togglesCol = NSStackView(views: [showSecondsCheck, showDateCheck, showSpotifyCheck])
         togglesCol.orientation = .vertical
         togglesCol.alignment = .leading
         togglesCol.spacing = 6
@@ -121,6 +122,7 @@ public final class ConfigureSheetController: NSObject {
         timeFormatPopup.selectItem(at: settings.use24Hour ? 1 : 0)
         showSecondsCheck.state = settings.showSeconds ? .on : .off
         showDateCheck.state = settings.showDate ? .on : .off
+        showSpotifyCheck.state = settings.showSpotifyNowPlaying ? .on : .off
         themePopup.selectItem(at: settings.theme.rawValue)
         transitionPopup.selectItem(at: settings.transitionStyle.rawValue)
         backgroundModePopup.selectItem(at: settings.backgroundMode.rawValue)
@@ -177,6 +179,7 @@ public final class ConfigureSheetController: NSObject {
         settings.use24Hour = (timeFormatPopup.indexOfSelectedItem == 1)
         settings.showSeconds = (showSecondsCheck.state == .on)
         settings.showDate = (showDateCheck.state == .on)
+        settings.showSpotifyNowPlaying = (showSpotifyCheck.state == .on)
         settings.theme = GlassTheme(rawValue: themePopup.indexOfSelectedItem) ?? .clearFrost
         settings.transitionStyle = ClockTransitionStyle(rawValue: transitionPopup.indexOfSelectedItem) ?? .depthSlide
         settings.backgroundMode = BackgroundMode(rawValue: backgroundModePopup.indexOfSelectedItem) ?? .softBlur

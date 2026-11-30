@@ -48,6 +48,9 @@ public final class GlassFlipClockView: ScreenSaverView {
     private let hourCard = GlassFlipCardView(frame: .zero)
     private let minuteCard = GlassFlipCardView(frame: .zero)
     private let secondCard = GlassFlipCardView(frame: .zero)
+    private let spotifyPill = SpotifyGlassPillView(frame: .zero)
+    private var spotifyMonitor: SpotifyPlaybackMonitor?
+    private var currentTrack: SpotifyTrackInfo?
 
     private var configController: ConfigureSheetController?
     private var lastRenderedSecondKey: String = ""
@@ -67,6 +70,7 @@ public final class GlassFlipClockView: ScreenSaverView {
     }
 
     deinit {
+        spotifyMonitor?.stop()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -83,6 +87,11 @@ public final class GlassFlipClockView: ScreenSaverView {
             name: ClockSettings.didChangeNotification,
             object: nil
         )
+
+        spotifyMonitor = SpotifyPlaybackMonitor { [weak self] track in
+            self?.updateNowPlaying(track)
+        }
+        spotifyMonitor?.start()
 
         reloadAppearanceAndWallpaper()
         updateClock(animated: false)
@@ -106,6 +115,9 @@ public final class GlassFlipClockView: ScreenSaverView {
         addSubview(hourCard)
         addSubview(minuteCard)
         addSubview(secondCard)
+
+        spotifyPill.isHidden = true
+        addSubview(spotifyPill)
     }
 
     @objc private func handleSettingsChanged() {
@@ -124,6 +136,10 @@ public final class GlassFlipClockView: ScreenSaverView {
         minuteCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
         secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
         secondCard.isHidden = !settings.showSeconds
+
+        let pillFontSize = max(12.0, floor(metrics.dateFontSize * 0.72))
+        spotifyPill.configure(theme: theme, fontSize: pillFontSize)
+        spotifyPill.isHidden = !(settings.showSpotifyNowPlaying && currentTrack != nil)
 
         let labelShadow = NSShadow()
         labelShadow.shadowColor = NSColor(white: 0.0, alpha: 0.55)
@@ -246,10 +262,34 @@ public final class GlassFlipClockView: ScreenSaverView {
         dateLabel.font = NSFont.systemFont(ofSize: metrics.dateFontSize, weight: .semibold)
         dateLabel.frame = NSRect(x: 20, y: cardY + cardH + dateGap, width: max(40, bounds.width - 40), height: dateH)
 
+        let pillFontSize = max(12.0, floor(metrics.dateFontSize * 0.72))
+        spotifyPill.configure(theme: theme, fontSize: pillFontSize)
+        let showPill = settings.showSpotifyNowPlaying && currentTrack != nil
+        spotifyPill.isHidden = !showPill
+
+        var nextBottomY = cardY - dateGap
+        if showPill {
+            let pillSize = spotifyPill.preferredSize(maxWidth: max(220.0, metrics.totalWidth))
+            let pillY = max(10.0, nextBottomY - pillSize.height)
+            let pillX = floor((bounds.width - pillSize.width) * 0.5)
+            spotifyPill.frame = NSRect(x: pillX, y: pillY, width: pillSize.width, height: pillSize.height)
+            nextBottomY = pillY - max(8.0, floor(dateGap * 0.45))
+        }
+
         let sigFontSize = max(11.0, floor(metrics.dateFontSize * 0.85))
         let sigH = ceil(sigFontSize * 1.45)
         signatureLabel.font = NSFont.systemFont(ofSize: sigFontSize, weight: .medium)
-        signatureLabel.frame = NSRect(x: 20, y: max(8, cardY - dateGap - sigH), width: max(40, bounds.width - 40), height: sigH)
+        signatureLabel.frame = NSRect(x: 20, y: max(8, nextBottomY - sigH), width: max(40, bounds.width - 40), height: sigH)
+    }
+
+    /// Updates the glass Now Playing pill (public so PreviewRunner can render deterministic snapshots).
+    public func updateNowPlaying(_ track: SpotifyTrackInfo?) {
+        currentTrack = track
+        spotifyPill.setTrack(track)
+        let visible = settings.showSpotifyNowPlaying && track != nil
+        spotifyPill.isHidden = !visible
+        needsLayout = true
+        layoutSubtreeIfNeeded()
     }
 
     public override func setFrameSize(_ newSize: NSSize) {

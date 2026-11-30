@@ -21,6 +21,7 @@ struct GlassFlipClockTestRunner {
         testTimeFormatting12HourAnd24Hour()
         testSettingsPersistenceRoundtrip()
         testLayoutMetricsScaling()
+        testSpotifyNotificationParsing()
         print("ALL UNIT TESTS PASSED")
     }
 
@@ -63,6 +64,7 @@ struct GlassFlipClockTestRunner {
         let settings = ClockSettings(defaults: ud)
         assertEqual(settings.use24Hour, false, "default 12h")
         assertEqual(settings.showSeconds, true, "default showSeconds")
+        assertEqual(settings.showSpotifyNowPlaying, true, "default showSpotifyNowPlaying")
         assertEqual(settings.theme, .clearFrost, "default theme")
         assertEqual(settings.transitionStyle, .depthSlide, "default transitionStyle")
         assertEqual(settings.backgroundMode, .softBlur, "default soft blur background")
@@ -70,6 +72,7 @@ struct GlassFlipClockTestRunner {
         settings.use24Hour = true
         settings.showSeconds = false
         settings.showDate = false
+        settings.showSpotifyNowPlaying = false
         settings.theme = .obsidianSmoke
         settings.transitionStyle = .softDissolve
         settings.backgroundMode = .sharp
@@ -81,6 +84,7 @@ struct GlassFlipClockTestRunner {
         assertEqual(reloaded.use24Hour, true, "persisted use24Hour")
         assertEqual(reloaded.showSeconds, false, "persisted showSeconds")
         assertEqual(reloaded.showDate, false, "persisted showDate")
+        assertEqual(reloaded.showSpotifyNowPlaying, false, "persisted showSpotifyNowPlaying")
         assertEqual(reloaded.theme, .obsidianSmoke, "persisted theme")
         assertEqual(reloaded.transitionStyle, .softDissolve, "persisted transitionStyle")
         assertEqual(reloaded.backgroundMode, .sharp, "persisted backgroundMode")
@@ -100,5 +104,28 @@ struct GlassFlipClockTestRunner {
         let previewCard = ClockLayoutMetrics.compute(containerSize: CGSize(width: 280, height: 170), showSeconds: true)
         assertTrue(previewCard.totalWidth <= 280, "mini preview fits bounds")
         assertTrue(previewCard.digitFontSize > 16, "mini preview digit font legible")
+    }
+
+    static func testSpotifyNotificationParsing() {
+        let playing = SpotifyTrackInfo.fromNotificationUserInfo([
+            "Name": "Midnight City",
+            "Artist": "M83",
+            "Album": "Hurry Up",
+            "Player State": "Playing"
+        ])
+        assertEqual(playing, SpotifyTrackInfo(title: "Midnight City", artist: "M83", album: "Hurry Up", isPlaying: true), "playing track parsed")
+
+        let paused = SpotifyTrackInfo.fromNotificationUserInfo([
+            "Name": "Baby - 80s Remix",
+            "Artist": "Michael Blue",
+            "Player State": "Paused"
+        ])
+        assertEqual(paused?.isPlaying, false, "paused state parsed")
+
+        let stopped = SpotifyTrackInfo.fromNotificationUserInfo([
+            "Name": "Baby",
+            "Player State": "Stopped"
+        ])
+        assertEqual(stopped, nil, "stopped state clears track")
     }
 }
