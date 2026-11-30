@@ -171,9 +171,9 @@ public final class SpotifyGlassPillView: NSView {
         layer?.masksToBounds = false
 
         let pillShadow = NSShadow()
-        pillShadow.shadowColor = NSColor(white: 0.0, alpha: 0.36)
-        pillShadow.shadowOffset = NSSize(width: 0, height: -6)
-        pillShadow.shadowBlurRadius = 16
+        pillShadow.shadowColor = NSColor(white: 0.0, alpha: 0.34)
+        pillShadow.shadowOffset = NSSize(width: 0, height: -5)
+        pillShadow.shadowBlurRadius = 14
         self.shadow = pillShadow
 
         glassLayerView.wantsLayer = true
@@ -201,16 +201,70 @@ public final class SpotifyGlassPillView: NSView {
         redrawContent()
     }
 
-    public func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h = max(34.0, ceil(fontSize * 2.55))
-        guard let track = track else {
-            return NSSize(width: 220, height: h)
+    private struct ResolvedLayout {
+        let size: NSSize
+        let text: NSAttributedString
+        let textSize: NSSize
+        let effectiveFontSize: CGFloat
+        let trailingReserve: CGFloat
+        let leadingTextX: CGFloat
+    }
+
+    private func resolveLayout(for track: SpotifyTrackInfo, maxWidth: CGFloat) -> ResolvedLayout {
+        let clampedMaxW = max(240.0, maxWidth)
+        let padLeft: CGFloat = 14.0
+        let dotDiameter: CGFloat = 8.0
+        let leadingTextX = padLeft + dotDiameter + 9.0
+        let pausedReserve: CGFloat = track.isPlaying ? 14.0 : 66.0
+        let chromeW = leadingTextX + pausedReserve
+
+        // Try fitting on a single compact line first (scaling down slightly if needed before wrapping).
+        let baseFont = min(15.0, max(11.0, fontSize))
+        let minSingleLineFont = max(10.5, baseFont - 2.5)
+        let candidateSizes = [baseFont, max(minSingleLineFont, baseFont - 1.5), minSingleLineFont]
+
+        for candidate in candidateSizes {
+            let singleStr = makeSingleLineSummary(for: track, size: candidate)
+            let measured = singleStr.size()
+            if ceil(measured.width) + chromeW <= clampedMaxW {
+                let w = max(180.0, ceil(measured.width) + chromeW)
+                let h = max(34.0, ceil(measured.height) + 14.0)
+                return ResolvedLayout(
+                    size: NSSize(width: w, height: h),
+                    text: singleStr,
+                    textSize: measured,
+                    effectiveFontSize: candidate,
+                    trailingReserve: pausedReserve,
+                    leadingTextX: leadingTextX
+                )
+            }
         }
-        let text = makeAttributedSummary(for: track)
-        let badgeWidth: CGFloat = track.isPlaying ? 0 : 62
-        let needed = ceil(text.size().width) + 56.0 + badgeWidth
-        let clampedW = min(max(210.0, needed), max(220.0, min(520.0, maxWidth)))
-        return NSSize(width: clampedW, height: h)
+
+        // Fall back to clean full wrapping so full title & artist are never truncated.
+        let availTextW = max(120.0, clampedMaxW - chromeW)
+        let wrappedStr = makeWrappedSummary(for: track, size: minSingleLineFont)
+        let boundsRect = wrappedStr.boundingRect(
+            with: NSSize(width: availTextW, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin]
+        )
+        let measured = NSSize(width: ceil(boundsRect.width), height: ceil(boundsRect.height))
+        let w = min(clampedMaxW, max(200.0, measured.width + chromeW))
+        let h = max(36.0, measured.height + 16.0)
+        return ResolvedLayout(
+            size: NSSize(width: w, height: h),
+            text: wrappedStr,
+            textSize: measured,
+            effectiveFontSize: minSingleLineFont,
+            trailingReserve: pausedReserve,
+            leadingTextX: leadingTextX
+        )
+    }
+
+    public func preferredSize(maxWidth: CGFloat) -> NSSize {
+        guard let track = track else {
+            return NSSize(width: 220, height: 34.0)
+        }
+        return resolveLayout(for: track, maxWidth: maxWidth).size
     }
 
     public override func layout() {
@@ -218,7 +272,7 @@ public final class SpotifyGlassPillView: NSView {
         glassLayerView.frame = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        glassLayerView.layer?.cornerRadius = bounds.height * 0.5
+        glassLayerView.layer?.cornerRadius = min(20.0, bounds.height * 0.5)
         gradientLayer.frame = bounds
         contentLayer.frame = bounds
         CATransaction.commit()
@@ -229,7 +283,7 @@ public final class SpotifyGlassPillView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let gLayer = glassLayerView.layer {
-            gLayer.cornerRadius = bounds.height * 0.5
+            gLayer.cornerRadius = min(20.0, bounds.height * 0.5)
             gLayer.borderWidth = 1.0
             gLayer.borderColor = theme.borderHighlightColor.cgColor
         }
@@ -240,9 +294,9 @@ public final class SpotifyGlassPillView: NSView {
         CATransaction.commit()
     }
 
-    private func makeAttributedSummary(for track: SpotifyTrackInfo) -> NSAttributedString {
-        let titleFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-        let artistFont = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+    private func makeSingleLineSummary(for track: SpotifyTrackInfo, size: CGFloat) -> NSAttributedString {
+        let titleFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let artistFont = NSFont.systemFont(ofSize: max(10.0, size - 0.5), weight: .regular)
         let str = NSMutableAttributedString(
             string: track.title,
             attributes: [
@@ -262,12 +316,41 @@ public final class SpotifyGlassPillView: NSView {
         return str
     }
 
+    private func makeWrappedSummary(for track: SpotifyTrackInfo, size: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = 2.0
+
+        let titleFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let artistFont = NSFont.systemFont(ofSize: max(10.0, size - 1.0), weight: .regular)
+        let str = NSMutableAttributedString(
+            string: track.title,
+            attributes: [
+                .font: titleFont,
+                .foregroundColor: theme.digitColor,
+                .paragraphStyle: paragraph
+            ]
+        )
+        if !track.artist.isEmpty {
+            str.append(NSAttributedString(
+                string: "\n\(track.artist)",
+                attributes: [
+                    .font: artistFont,
+                    .foregroundColor: theme.secondaryTextColor,
+                    .paragraphStyle: paragraph
+                ]
+            ))
+        }
+        return str
+    }
+
     private func redrawContent() {
         guard let track = track, bounds.width > 20, bounds.height > 16 else {
             contentLayer.contents = nil
             return
         }
 
+        let resolved = resolveLayout(for: track, maxWidth: bounds.width)
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let pixelW = max(1, Int(ceil(bounds.width * scale)))
         let pixelH = max(1, Int(ceil(bounds.height * scale)))
@@ -288,10 +371,9 @@ public final class SpotifyGlassPillView: NSView {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 
-        let padLeft: CGFloat = 14.0
-        let dotDiameter: CGFloat = 10.0
+        let dotDiameter: CGFloat = 8.0
         let dotRect = NSRect(
-            x: padLeft,
+            x: 14.0,
             y: (bounds.height - dotDiameter) * 0.5,
             width: dotDiameter,
             height: dotDiameter
@@ -302,9 +384,8 @@ public final class SpotifyGlassPillView: NSView {
         accentColor.setFill()
         NSBezierPath(ovalIn: dotRect).fill()
 
-        var trailingReserve: CGFloat = 16.0
         if !track.isPlaying {
-            let tagFont = NSFont.systemFont(ofSize: max(10.0, floor(fontSize * 0.76)), weight: .semibold)
+            let tagFont = NSFont.systemFont(ofSize: max(9.5, floor(resolved.effectiveFontSize * 0.72)), weight: .semibold)
             let tagStr = NSAttributedString(
                 string: "PAUSED",
                 attributes: [.font: tagFont, .foregroundColor: theme.secondaryTextColor]
@@ -313,15 +394,13 @@ public final class SpotifyGlassPillView: NSView {
             let tagX = bounds.width - 14.0 - tagSize.width
             let tagY = floor((bounds.height - tagSize.height) * 0.5)
             tagStr.draw(at: NSPoint(x: tagX, y: tagY))
-            trailingReserve = tagSize.width + 24.0
         }
 
-        let textX = padLeft + dotDiameter + 10.0
-        let textW = max(20.0, bounds.width - textX - trailingReserve)
-        let summary = makeAttributedSummary(for: track)
-        let textH = summary.size().height
-        let textRect = NSRect(x: textX, y: floor((bounds.height - textH) * 0.5), width: textW, height: textH)
-        summary.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let textX = resolved.leadingTextX
+        let textW = max(20.0, bounds.width - textX - resolved.trailingReserve)
+        let drawH = min(bounds.height - 8.0, ceil(resolved.textSize.height))
+        let textRect = NSRect(x: textX, y: floor((bounds.height - drawH) * 0.5), width: textW, height: drawH)
+        resolved.text.draw(with: textRect, options: [.usesLineFragmentOrigin])
 
         NSGraphicsContext.restoreGraphicsState()
 

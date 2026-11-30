@@ -137,7 +137,7 @@ public final class GlassFlipClockView: ScreenSaverView {
         secondCard.applyLayout(theme: theme, digitFontSize: metrics.digitFontSize, cornerRadius: metrics.cornerRadius, transitionStyle: settings.transitionStyle)
         secondCard.isHidden = !settings.showSeconds
 
-        let pillFontSize = max(12.0, floor(metrics.dateFontSize * 0.72))
+        let pillFontSize = min(15.0, max(11.0, floor(metrics.dateFontSize * 0.38)))
         spotifyPill.configure(theme: theme, fontSize: pillFontSize)
         spotifyPill.isHidden = !(settings.showSpotifyNowPlaying && currentTrack != nil)
 
@@ -262,14 +262,15 @@ public final class GlassFlipClockView: ScreenSaverView {
         dateLabel.font = NSFont.systemFont(ofSize: metrics.dateFontSize, weight: .semibold)
         dateLabel.frame = NSRect(x: 20, y: cardY + cardH + dateGap, width: max(40, bounds.width - 40), height: dateH)
 
-        let pillFontSize = max(12.0, floor(metrics.dateFontSize * 0.72))
+        let pillFontSize = min(15.0, max(11.0, floor(metrics.dateFontSize * 0.38)))
         spotifyPill.configure(theme: theme, fontSize: pillFontSize)
         let showPill = settings.showSpotifyNowPlaying && currentTrack != nil
         spotifyPill.isHidden = !showPill
 
         var nextBottomY = cardY - dateGap
         if showPill {
-            let pillSize = spotifyPill.preferredSize(maxWidth: max(220.0, metrics.totalWidth))
+            let maxPillW = max(240.0, min(bounds.width - 48.0, metrics.totalWidth))
+            let pillSize = spotifyPill.preferredSize(maxWidth: maxPillW)
             let pillY = max(10.0, nextBottomY - pillSize.height)
             let pillX = floor((bounds.width - pillSize.width) * 0.5)
             spotifyPill.frame = NSRect(x: pillX, y: pillY, width: pillSize.width, height: pillSize.height)

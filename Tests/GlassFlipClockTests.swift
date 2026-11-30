@@ -130,5 +130,17 @@ struct GlassFlipClockTestRunner {
             "Player State": "Stopped"
         ])
         assertEqual(stopped, nil, "stopped state clears track")
+
+        let pill = SpotifyGlassPillView(frame: .zero)
+        pill.configure(theme: .clearFrost, fontSize: 14)
+        pill.setTrack(SpotifyTrackInfo(
+            title: "Bohemian Rhapsody - Remastered 2011 Live Version",
+            artist: "Queen & The Royal Philharmonic Orchestra",
+            album: "",
+            isPlaying: true
+        ))
+        let compactSize = pill.preferredSize(maxWidth: 420)
+        assertTrue(compactSize.width <= 420, "pill fits inside maxWidth")
+        assertTrue(compactSize.height >= 40, "long track wraps cleanly without truncation")
     }
 }
