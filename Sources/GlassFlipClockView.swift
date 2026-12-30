@@ -53,11 +53,13 @@ public final class GlassFlipClockView: ScreenSaverView {
     private var currentTrack: SpotifyTrackInfo?
 
     private var configController: ConfigureSheetController?
-    private var lastRenderedSecondKey: String = ""
-    private var cachedSourceImage: NSImage?
-    private var cachedProcessedImage: NSImage?
+    private var lastRenderedSecond: TimeInterval?
+    private var cachedSourceImage: CGImage?
+    private var cachedProcessedImage: CGImage?
+    private var cachedGlassImage: CGImage?
     private var cachedMode: BackgroundMode?
-    private var cachedDataHash: Int = 0
+    private var cachedWallpaperData: Data?
+    private var hasLoadedWallpaper = false
 
     public override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -76,7 +78,7 @@ public final class GlassFlipClockView: ScreenSaverView {
 
     private func commonInit() {
         wantsLayer = true
-        animationTimeInterval = 0.2
+        animationTimeInterval = 1.0 / 20.0
 
         setupBackground()
         setupLabelsAndCards()
@@ -98,6 +100,7 @@ public final class GlassFlipClockView: ScreenSaverView {
     }
 
     private func setupBackground() {
+        backdropView.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.07, blue: 0.10, alpha: 1).cgColor
         addSubview(backdropView)
     }
 
@@ -180,61 +183,64 @@ public final class GlassFlipClockView: ScreenSaverView {
     }
 
     private func refreshWallpaperDisplay() {
-        let dataHash = settings.customWallpaperData?.hashValue ?? 0
-        if cachedSourceImage == nil || cachedDataHash != dataHash {
-            cachedSourceImage = resolveWallpaperImage()
-            cachedDataHash = dataHash
+        if !hasLoadedWallpaper || cachedWallpaperData != settings.customWallpaperData {
+            hasLoadedWallpaper = true
+            cachedWallpaperData = settings.customWallpaperData
+            cachedSourceImage = resolveWallpaperImage()?.cgImage(forProposedRect: nil, context: nil, hints: nil)
             cachedProcessedImage = nil
+            cachedGlassImage = cachedSourceImage.map { source in
+                let scale = min(1, 1920 / CGFloat(max(source.width, source.height)))
+                let reducedImage = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                let radius = max(6, reducedImage.extent.width * 0.012)
+                return applyGaussianBlur(to: reducedImage, radius: radius) ?? source
+            }
         }
 
-        guard let source = cachedSourceImage else {
-            backdropView.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.07, blue: 0.10, alpha: 1.0).cgColor
-            backdropView.imageLayer.contents = nil
-            return
-        }
-
-        if cachedProcessedImage == nil || cachedMode != settings.backgroundMode {
+        if let source = cachedSourceImage, cachedProcessedImage == nil || cachedMode != settings.backgroundMode {
             cachedMode = settings.backgroundMode
             switch settings.backgroundMode {
             case .sharp, .darkDimmed:
                 cachedProcessedImage = source
             case .softBlur:
-                let adaptiveRadius = max(4.5, min(14.0, (source.size.width / 1470.0) * 6.5))
-                cachedProcessedImage = applyGaussianBlur(to: source, radius: adaptiveRadius) ?? source
+                let radius = max(4.5, min(14, CGFloat(source.width) / 1470 * 6.5))
+                cachedProcessedImage = applyGaussianBlur(to: CIImage(cgImage: source), radius: radius) ?? source
             }
         }
 
-        let displayImage = cachedProcessedImage ?? source
-        let cgImage = displayImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdropView.imageLayer.contents = cgImage
-        switch settings.backgroundMode {
-        case .sharp:
-            backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.12).cgColor
-        case .softBlur:
-            backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.18).cgColor
-        case .darkDimmed:
-            backdropView.scrimLayer.backgroundColor = NSColor(white: 0.0, alpha: 0.45).cgColor
-        }
+        backdropView.imageLayer.contents = cachedProcessedImage
+        backdropView.scrimLayer.backgroundColor = NSColor(white: 0, alpha: wallpaperDimming).cgColor
         CATransaction.commit()
+        updateGlassBackdrop()
     }
 
-    private func applyGaussianBlur(to image: NSImage, radius: CGFloat) -> NSImage? {
-        guard let tiff = image.tiffRepresentation,
-              let ciInput = CIImage(data: tiff) else {
-            return nil
+    private var wallpaperDimming: CGFloat {
+        switch settings.backgroundMode {
+        case .sharp: return 0.12
+        case .softBlur: return 0.18
+        case .darkDimmed: return 0.45
         }
-        let clamped = ciInput.clampedToExtent()
-        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
-        filter.setValue(clamped, forKey: kCIInputImageKey)
-        filter.setValue(radius, forKey: kCIInputRadiusKey)
-        guard let output = filter.outputImage?.cropped(to: ciInput.extent),
-              let cgImg = ciContext.createCGImage(output, from: ciInput.extent) else {
-            return nil
+    }
+
+    private func updateGlassBackdrop() {
+        let viewport = backdropView.bounds
+        var wallpaperFrame = viewport
+        if let source = cachedSourceImage {
+            let scale = max(viewport.width / CGFloat(source.width), viewport.height / CGFloat(source.height))
+            let width = CGFloat(source.width) * scale
+            let height = CGFloat(source.height) * scale
+            wallpaperFrame = CGRect(x: viewport.midX - width * 0.5, y: viewport.midY - height * 0.5, width: width, height: height)
         }
-        return NSImage(cgImage: cgImg, size: image.size)
+        let dimming = wallpaperDimming
+        for panel in [hourCard.glassSurface, minuteCard.glassSurface, secondCard.glassSurface, spotifyPill.glassSurface] {
+            panel.setBackdrop(cachedGlassImage, frame: panel.convert(wallpaperFrame, from: backdropView), dimming: dimming)
+        }
+    }
+
+    private func applyGaussianBlur(to image: CIImage, radius: CGFloat) -> CGImage? {
+        let blurred = image.clampedToExtent().applyingGaussianBlur(sigma: radius)
+        return ciContext.createCGImage(blurred, from: image.extent)
     }
 
     public override func layout() {
@@ -281,6 +287,7 @@ public final class GlassFlipClockView: ScreenSaverView {
         let sigH = ceil(sigFontSize * 1.45)
         signatureLabel.font = NSFont.systemFont(ofSize: sigFontSize, weight: .medium)
         signatureLabel.frame = NSRect(x: 20, y: max(8, nextBottomY - sigH), width: max(40, bounds.width - 40), height: sigH)
+        updateGlassBackdrop()
     }
 
     /// Updates the glass Now Playing pill (public so PreviewRunner can render deterministic snapshots).
@@ -309,18 +316,14 @@ public final class GlassFlipClockView: ScreenSaverView {
 
     /// Updates clock digits for the given date (public so PreviewRunner can render deterministic snapshots).
     public func updateClock(for date: Date = Date(), animated: Bool) {
-        let snapshot = TimeSnapshot.from(
-            date: date,
-            use24Hour: settings.use24Hour,
-            applySyncLead: animated
-        )
-        let key = "\(snapshot.hourText):\(snapshot.minuteText):\(snapshot.secondText):\(snapshot.periodText ?? ""):\(snapshot.dateText)"
-        if animated && key == lastRenderedSecondKey {
-            return
+        let second = date.timeIntervalSinceReferenceDate.rounded(.down)
+        guard !animated || second != lastRenderedSecond else { return }
+        lastRenderedSecond = second
+        let snapshot = TimeSnapshot.from(date: date, use24Hour: settings.use24Hour, applySyncLead: false)
+        if dateLabel.stringValue != snapshot.dateText {
+            dateLabel.stringValue = snapshot.dateText
         }
-        lastRenderedSecondKey = key
 
-        dateLabel.stringValue = snapshot.dateText
         hourCard.setText(snapshot.hourText, period: snapshot.periodText, animated: animated)
         minuteCard.setText(snapshot.minuteText, period: nil, animated: animated)
         if settings.showSeconds {

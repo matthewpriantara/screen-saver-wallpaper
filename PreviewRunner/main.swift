@@ -41,7 +41,7 @@ private final class PreviewAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         saver.startAnimation()
 
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak saver] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: saver.animationTimeInterval, repeats: true) { [weak saver] _ in
             saver?.animateOneFrame()
         }
     }
@@ -68,8 +68,8 @@ struct PreviewRunnerMain {
             let outPath = args[idx + 1]
             exit(renderSnapshot(to: outPath))
         }
-        if args.contains("--lock-with-spotify") {
-            exit(launchScreenSaverWithSpotifySync())
+        if args.contains("--lock-with-now-playing") || args.contains("--lock-with-spotify") {
+            exit(launchScreenSaverWithNowPlayingSync())
         }
         if args.contains("--print-spotify-sync") {
             let track = SpotifyPlaybackMonitor.fetchCurrentTrackUnsandboxed()
@@ -84,7 +84,7 @@ struct PreviewRunnerMain {
         app.run()
     }
 
-    static func launchScreenSaverWithSpotifySync() -> Int32 {
+    static func launchScreenSaverWithNowPlayingSync() -> Int32 {
         _ = NSApplication.shared
         NSApplication.shared.setActivationPolicy(.prohibited)
 
@@ -172,7 +172,15 @@ struct PreviewRunnerMain {
         let sampleDate = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 21, minute: 45, second: 38)) ?? Date()
         saver.updateClock(for: sampleDate, animated: false)
         let sampleTrack: SpotifyTrackInfo
-        if CommandLine.arguments.contains("--youtube") {
+        if CommandLine.arguments.contains("--youtube-music") {
+            sampleTrack = SpotifyTrackInfo(
+                source: .youtubeMusic,
+                title: "Midnight Transit",
+                artist: "Northbound",
+                album: "",
+                isPlaying: true
+            )
+        } else if CommandLine.arguments.contains("--youtube") {
             sampleTrack = SpotifyTrackInfo(
                 source: .youtube,
                 title: "Fly-day Chinatown (Live at Nippon Budokan) - Yasuha",

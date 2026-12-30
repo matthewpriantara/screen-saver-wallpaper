@@ -1,38 +1,165 @@
 import AppKit
 import QuartzCore
 
-/// Renders centered digits and the optional AM/PM corner badge into transparent Retina CGImages.
+/// A polished glass surface shared by the clock cards and the Now Playing pill.
+final class OpticalGlassView: NSView {
+    private let surface = CALayer()
+    private let wallpaper = CALayer()
+    private let shade = CALayer()
+    private let tint = CAGradientLayer()
+    private let reflection = CAGradientLayer()
+    private let rim = CAGradientLayer()
+    private let rimMask = CAShapeLayer()
+    private let innerEdge = CAShapeLayer()
+    private var theme: GlassTheme?
+
+    var radius: CGFloat = 20 {
+        didSet {
+            if radius != oldValue { needsLayout = true }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.shadowColor = NSColor(white: 0.02, alpha: 1).cgColor
+        layer?.shadowOpacity = 0.52
+        surface.masksToBounds = true
+        layer?.addSublayer(surface)
+
+        wallpaper.opacity = 0.82
+        shade.backgroundColor = NSColor(white: 0.02, alpha: 0.22).cgColor
+
+        tint.startPoint = CGPoint(x: 0.5, y: 1)
+        tint.endPoint = CGPoint(x: 0.5, y: 0)
+
+        reflection.startPoint = CGPoint(x: 0.08, y: 1)
+        reflection.endPoint = CGPoint(x: 0.83, y: 0)
+        reflection.colors = [
+            NSColor(white: 1, alpha: 0.22).cgColor,
+            NSColor(white: 1, alpha: 0.04).cgColor,
+            NSColor(white: 1, alpha: 0).cgColor,
+            NSColor(calibratedRed: 0.64, green: 0.83, blue: 1, alpha: 0.12).cgColor
+        ]
+        reflection.locations = [0, 0.23, 0.64, 1]
+
+        rim.startPoint = CGPoint(x: 0.12, y: 1)
+        rim.endPoint = CGPoint(x: 0.85, y: 0)
+        rim.mask = rimMask
+        rimMask.fillColor = nil
+        rimMask.strokeColor = NSColor.white.cgColor
+        innerEdge.fillColor = nil
+        innerEdge.strokeColor = NSColor(white: 1, alpha: 0.14).cgColor
+
+        for opticalLayer in [wallpaper, shade, tint, reflection, innerEdge, rim] {
+            surface.addSublayer(opticalLayer)
+        }
+
+        configure(theme: .clearFrost)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func addForegroundLayer(_ layer: CALayer) {
+        surface.addSublayer(layer)
+    }
+
+    func configure(theme: GlassTheme) {
+        guard theme != self.theme else { return }
+        self.theme = theme
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tint.colors = [theme.topGlassColor.cgColor, theme.bottomGlassColor.cgColor]
+        rim.colors = [
+            NSColor(white: 1, alpha: 0.76).cgColor,
+            theme.borderHighlightColor.withAlphaComponent(0.26).cgColor,
+            NSColor(white: 0.04, alpha: 0.32).cgColor,
+            theme.borderHighlightColor.withAlphaComponent(0.68).cgColor
+        ]
+        rim.locations = [0, 0.30, 0.67, 1]
+        CATransaction.commit()
+    }
+
+    func setBackdrop(_ image: CGImage?, frame: CGRect, dimming: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wallpaper.contents = image
+        // Magnify the aligned wallpaper slightly around each panel's own center.
+        let zoom: CGFloat = 1.10
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        wallpaper.frame = CGRect(
+            x: center.x + (frame.minX - center.x) * zoom,
+            y: center.y + (frame.minY - center.y) * zoom,
+            width: frame.width * zoom,
+            height: frame.height * zoom
+        )
+        shade.backgroundColor = NSColor(white: 0.02, alpha: 0.22 + dimming * 0.78).cgColor
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 6, bounds.height > 6 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        let radius = min(self.radius, min(bounds.width, bounds.height) * 0.5)
+        let edgeWidth = max(1, min(2.5, bounds.height * 0.008))
+        let outerInset = edgeWidth * 0.5
+        let innerInset = edgeWidth + 0.75
+        let outline = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        layer?.shadowPath = outline
+        layer?.shadowOffset = CGSize(width: 0, height: -min(12, bounds.height * 0.15))
+        layer?.shadowRadius = min(26, bounds.height * 0.32)
+
+        surface.frame = bounds
+        surface.cornerRadius = radius
+        for opticalLayer in [shade, tint, reflection, innerEdge, rim, rimMask] {
+            opticalLayer.frame = bounds
+        }
+
+        rimMask.lineWidth = edgeWidth
+        rimMask.path = CGPath(
+            roundedRect: bounds.insetBy(dx: outerInset, dy: outerInset),
+            cornerWidth: max(0, radius - outerInset),
+            cornerHeight: max(0, radius - outerInset),
+            transform: nil
+        )
+        innerEdge.lineWidth = 0.75
+        innerEdge.path = CGPath(
+            roundedRect: bounds.insetBy(dx: innerInset, dy: innerInset),
+            cornerWidth: max(0, radius - innerInset),
+            cornerHeight: max(0, radius - innerInset),
+            transform: nil
+        )
+
+        CATransaction.commit()
+    }
+}
+
 private enum GlassTypographyRenderer {
-    static func renderDigits(
-        bounds: NSRect,
-        digitText: String,
-        theme: GlassTheme,
-        digitFontSize: CGFloat,
+    static func renderGlyph(
+        _ glyph: Character,
+        size: CGSize,
+        font: NSFont,
+        color: NSColor,
         scale: CGFloat
     ) -> CGImage? {
-        guard bounds.width > 4, bounds.height > 4 else { return nil }
-        return makeContextImage(size: bounds.size, scale: scale) {
+        makeContextImage(size: size, scale: scale) {
             let shadow = NSShadow()
-            shadow.shadowColor = NSColor(white: 0.0, alpha: 0.42)
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowBlurRadius = max(4.0, digitFontSize * 0.06)
+            shadow.shadowColor = NSColor(white: 0.02, alpha: 0.48)
+            shadow.shadowOffset = NSSize(width: 0, height: -1.5)
+            shadow.shadowBlurRadius = max(2, font.pointSize * 0.035)
 
-            let font = NSFont.monospacedDigitSystemFont(ofSize: digitFontSize, weight: .bold)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-
-            let attrs: [NSAttributedString.Key: Any] = [
+            let text = NSAttributedString(string: String(glyph), attributes: [
                 .font: font,
-                .foregroundColor: theme.digitColor,
-                .paragraphStyle: paragraph,
+                .foregroundColor: color,
                 .shadow: shadow
-            ]
-
-            let attrStr = NSAttributedString(string: digitText, attributes: attrs)
-            let textSize = attrStr.size()
-            let drawY = floor((bounds.height - textSize.height) * 0.5)
-            let drawRect = NSRect(x: 0, y: drawY, width: bounds.width, height: textSize.height)
-            attrStr.draw(in: drawRect)
+            ])
+            let textSize = text.size()
+            text.draw(at: NSPoint(x: (size.width - textSize.width) * 0.5, y: (size.height - textSize.height) * 0.5))
         }
     }
 
@@ -93,30 +220,39 @@ private enum GlassTypographyRenderer {
     }
 }
 
-/// Seamless 3D frosted glass clock card with uninterrupted surface (no center split seam)
-/// and GPU-composited transitions (`Depth Slide`, `Soft Dissolve`, `Subtle 3D Tilt`).
-public final class GlassFlipCardView: NSView, CAAnimationDelegate {
-    private let glassLayerView = NSView(frame: .zero)
+/// Keeps the glass and unchanged digits stationary through every clock tick.
+public final class GlassFlipCardView: NSView {
+    let glassSurface = OpticalGlassView(frame: .zero)
     private let digitHostView = NSView(frame: .zero)
-    private let periodHostView = NSView(frame: .zero)
-
-    private let baseGradientLayer = CAGradientLayer()
-    private let specularLayer = CAGradientLayer()
-    private let topBevelLayer = CALayer()
-    private let bottomBevelLayer = CALayer()
-
-    private var activeDigitLayer: CALayer?
-    private var outgoingDigitLayer: CALayer?
     private let periodLayer = CALayer()
 
-    private var currentText: String = ""
-    private var currentPeriod: String? = nil
+    private struct DigitLayers {
+        let outgoing = CALayer()
+        let current = CALayer()
+
+        init(host: CALayer) {
+            for layer in [outgoing, current] {
+                layer.isDoubleSided = false
+                host.addSublayer(layer)
+            }
+            outgoing.opacity = 0
+        }
+    }
+
+    private var digits: [DigitLayers] = []
+    private var glyphImages: [Character: CGImage] = [:]
+    private var glyphSize: CGSize = .zero
+    private var renderedSize: CGSize = .zero
+    private var renderedScale: CGFloat = 0
+
+    private var currentText = ""
+    private var currentPeriod: String?
     private var theme: GlassTheme = .clearFrost
     private var digitFontSize: CGFloat = 120
-    private var cornerRadius: CGFloat = 20
     private var transitionStyle: ClockTransitionStyle = .depthSlide
-
-    public override var isFlipped: Bool { return false }
+    private var digitFont: NSFont {
+        NSFont.monospacedDigitSystemFont(ofSize: digitFontSize, weight: .semibold)
+    }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -130,74 +266,30 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
 
     private func setup() {
         wantsLayer = true
-        layer?.masksToBounds = false
+        glassSurface.frame = bounds
+        glassSurface.autoresizingMask = [.width, .height]
+        addSubview(glassSurface)
 
-        // Soft 3D elevation shadow behind the glass slab
-        let cardShadow = NSShadow()
-        cardShadow.shadowColor = NSColor(white: 0.0, alpha: 0.45)
-        cardShadow.shadowOffset = NSSize(width: 0, height: -12)
-        cardShadow.shadowBlurRadius = 28
-        self.shadow = cardShadow
-
-        // Static uninterrupted glass backdrop
-        glassLayerView.wantsLayer = true
-        glassLayerView.layer?.masksToBounds = true
-        addSubview(glassLayerView)
-
-        baseGradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        baseGradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        glassLayerView.layer?.addSublayer(baseGradientLayer)
-
-        specularLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
-        specularLayer.endPoint = CGPoint(x: 0.85, y: 0.15)
-        specularLayer.colors = [
-            NSColor(white: 1.0, alpha: 0.28).cgColor,
-            NSColor(white: 1.0, alpha: 0.07).cgColor,
-            NSColor(white: 1.0, alpha: 0.00).cgColor
-        ]
-        specularLayer.locations = [0.0, 0.45, 1.0]
-        glassLayerView.layer?.addSublayer(specularLayer)
-
-        glassLayerView.layer?.addSublayer(topBevelLayer)
-        glassLayerView.layer?.addSublayer(bottomBevelLayer)
-
-        // Clipped layer host for animated digits
         digitHostView.wantsLayer = true
         digitHostView.layer?.masksToBounds = true
         var perspective = CATransform3DIdentity
-        perspective.m34 = -1.0 / 900.0
+        perspective.m34 = -1.0 / 900
         digitHostView.layer?.sublayerTransform = perspective
+        glassSurface.addForegroundLayer(periodLayer)
         addSubview(digitHostView)
-
-        // Separate static host for AM/PM badge
-        periodHostView.wantsLayer = true
-        periodHostView.layer?.masksToBounds = true
-        periodLayer.contentsGravity = .resizeAspect
-        periodHostView.layer?.addSublayer(periodLayer)
-        addSubview(periodHostView)
-
-        applyAppearance()
     }
 
     public override func layout() {
         super.layout()
-        glassLayerView.frame = bounds
         digitHostView.frame = bounds
-        periodHostView.frame = bounds
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        baseGradientLayer.frame = bounds
-        specularLayer.frame = bounds
-        topBevelLayer.frame = CGRect(x: 0, y: bounds.height - 1.5, width: bounds.width, height: 1.5)
-        bottomBevelLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1.0)
-        periodLayer.frame = bounds
-
-        if bounds.width >= 8, bounds.height >= 8,
-           activeDigitLayer?.bounds.size != bounds.size || (currentPeriod != nil && periodLayer.contents == nil) {
-            redrawActiveLayers()
+        if renderedSize != bounds.size || renderedScale != currentScale {
+            redraw()
         }
-        CATransaction.commit()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     public func applyLayout(
@@ -206,261 +298,167 @@ public final class GlassFlipCardView: NSView, CAAnimationDelegate {
         cornerRadius: CGFloat,
         transitionStyle: ClockTransitionStyle = .depthSlide
     ) {
+        glassSurface.configure(theme: theme)
+        glassSurface.radius = cornerRadius
+        self.transitionStyle = transitionStyle
+        guard self.theme != theme || self.digitFontSize != digitFontSize else { return }
         self.theme = theme
         self.digitFontSize = digitFontSize
-        self.cornerRadius = cornerRadius
-        self.transitionStyle = transitionStyle
-        applyAppearance()
-        redrawActiveLayers()
+        renderedSize = .zero
+        needsLayout = true
     }
 
-    private func applyAppearance() {
+    private var currentScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    private func redraw() {
+        guard bounds.width >= 8, bounds.height >= 8, let host = digitHostView.layer else { return }
+        renderedSize = bounds.size
+        renderedScale = currentScale
+        glyphImages.removeAll(keepingCapacity: true)
+
+        let advance = NSAttributedString(string: "0", attributes: [.font: digitFont]).size().width
+        glyphSize = CGSize(width: ceil(advance + max(6, digitFontSize * 0.24)), height: bounds.height)
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let glassLayer = glassLayerView.layer {
-            glassLayer.cornerRadius = cornerRadius
-            glassLayer.borderWidth = 1.25
-            glassLayer.borderColor = theme.borderHighlightColor.cgColor
+        while digits.count > currentText.count {
+            let removed = digits.removeLast()
+            removed.current.removeFromSuperlayer()
+            removed.outgoing.removeFromSuperlayer()
         }
-        digitHostView.layer?.cornerRadius = cornerRadius
-        periodHostView.layer?.cornerRadius = cornerRadius
-
-        baseGradientLayer.colors = [
-            theme.topGlassColor.cgColor,
-            theme.bottomGlassColor.cgColor
-        ]
-        topBevelLayer.backgroundColor = NSColor(white: 1.0, alpha: 0.36).cgColor
-        bottomBevelLayer.backgroundColor = NSColor(white: 1.0, alpha: 0.10).cgColor
+        while digits.count < currentText.count {
+            digits.append(DigitLayers(host: host))
+        }
+        for (index, glyph) in currentText.enumerated() {
+            let pair = digits[index]
+            let offset = CGFloat(index) - CGFloat(digits.count - 1) * 0.5
+            let center = CGPoint(x: bounds.midX + offset * advance, y: bounds.midY)
+            for layer in [pair.outgoing, pair.current] {
+                layer.removeAllAnimations()
+                layer.bounds = CGRect(origin: .zero, size: glyphSize)
+                layer.position = center
+                layer.contentsScale = renderedScale
+            }
+            pair.outgoing.contents = nil
+            pair.current.contents = image(for: glyph)
+        }
+        redrawPeriod()
         CATransaction.commit()
     }
 
-    private func currentScale() -> CGFloat {
-        return window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-    }
-
-    private func redrawActiveLayers() {
-        guard bounds.width >= 8, bounds.height >= 8 else { return }
-        let scale = currentScale()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if !currentText.isEmpty,
-           let img = GlassTypographyRenderer.renderDigits(
-               bounds: bounds,
-               digitText: currentText,
-               theme: theme,
-               digitFontSize: digitFontSize,
-               scale: scale
-           ) {
-            let layer = activeDigitLayer ?? makeDigitLayer(image: img, scale: scale)
-            layer.frame = bounds
-            layer.contentsScale = scale
-            layer.contents = img
-            if layer.superlayer == nil {
-                digitHostView.layer?.addSublayer(layer)
-            }
-            activeDigitLayer = layer
-        }
+    private func redrawPeriod() {
         periodLayer.frame = bounds
-        periodLayer.contentsScale = scale
+        periodLayer.contentsScale = renderedScale
         periodLayer.contents = GlassTypographyRenderer.renderPeriod(
             bounds: bounds,
             periodText: currentPeriod,
             theme: theme,
             digitFontSize: digitFontSize,
-            scale: scale
+            scale: renderedScale
         )
-        CATransaction.commit()
+    }
+
+    private func image(for glyph: Character) -> CGImage? {
+        if let cached = glyphImages[glyph] { return cached }
+        let image = GlassTypographyRenderer.renderGlyph(
+            glyph, size: glyphSize, font: digitFont, color: theme.digitColor, scale: renderedScale
+        )
+        glyphImages[glyph] = image
+        return image
     }
 
     public func setText(_ newText: String, period: String?, animated: Bool) {
-        let periodChanged = (period != currentPeriod)
-        let textChanged = (newText != currentText)
-        let needsDigitRender = textChanged || (activeDigitLayer == nil && bounds.width >= 8)
-        let needsPeriodRender = periodChanged || (period != nil && periodLayer.contents == nil && bounds.width >= 8)
-        guard needsDigitRender || needsPeriodRender else { return }
-
-        let scale = currentScale()
-
-        if needsPeriodRender {
-            currentPeriod = period
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            periodLayer.frame = bounds
-            periodLayer.contentsScale = scale
-            periodLayer.contents = GlassTypographyRenderer.renderPeriod(
-                bounds: bounds,
-                periodText: period,
-                theme: theme,
-                digitFontSize: digitFontSize,
-                scale: scale
-            )
-            CATransaction.commit()
-        }
-
-        guard needsDigitRender else { return }
+        let previousText = currentText
+        let periodChanged = period != currentPeriod
         currentText = newText
+        currentPeriod = period
 
-        guard let newImage = GlassTypographyRenderer.renderDigits(
-            bounds: bounds,
-            digitText: newText,
-            theme: theme,
-            digitFontSize: digitFontSize,
-            scale: scale
-        ) else {
+        if previousText.count != newText.count || renderedSize != bounds.size || renderedScale != currentScale {
+            redraw()
             return
         }
-
-        if !animated || activeDigitLayer == nil || bounds.width < 16 || bounds.height < 16 {
-            clearOutgoingLayer()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let layer = activeDigitLayer ?? makeDigitLayer(image: newImage, scale: scale)
-            layer.removeAllAnimations()
-            layer.frame = bounds
-            layer.contents = newImage
-            layer.contentsScale = scale
-            layer.opacity = 1.0
-            layer.transform = CATransform3DIdentity
-            if layer.superlayer == nil {
-                digitHostView.layer?.addSublayer(layer)
-            }
-            activeDigitLayer = layer
-            CATransaction.commit()
-            return
-        }
-
-        runDigitTransition(newImage: newImage, scale: scale)
-    }
-
-    private func makeDigitLayer(image: CGImage, scale: CGFloat) -> CALayer {
-        let layer = CALayer()
-        layer.frame = bounds
-        layer.contents = image
-        layer.contentsScale = scale
-        layer.contentsGravity = .resizeAspect
-        return layer
-    }
-
-    private func runDigitTransition(newImage: CGImage, scale: CGFloat) {
-        guard let hostLayer = digitHostView.layer, let oldLayer = activeDigitLayer else { return }
-
-        clearOutgoingLayer()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        oldLayer.removeAllAnimations()
-        outgoingDigitLayer = oldLayer
+        if periodChanged { redrawPeriod() }
 
-        let newLayer = makeDigitLayer(image: newImage, scale: scale)
-        hostLayer.addSublayer(newLayer)
-        activeDigitLayer = newLayer
+        for (index, glyphs) in zip(previousText, newText).enumerated() {
+            let pair = digits[index]
+            if animated {
+                if glyphs.0 != glyphs.1, let image = image(for: glyphs.1) {
+                    transition(pair, to: image)
+                }
+            } else {
+                pair.current.removeAllAnimations()
+                pair.outgoing.removeAllAnimations()
+                pair.outgoing.contents = nil
+                if glyphs.0 != glyphs.1 {
+                    pair.current.contents = image(for: glyphs.1)
+                }
+            }
+        }
         CATransaction.commit()
+    }
 
-        let smoothEase = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-        let dy = max(14.0, floor(bounds.height * 0.14))
+    private struct DigitPose {
+        var position: CGPoint
+        var transform = CATransform3DIdentity
+        var opacity: Float = 1
+    }
 
-        let outAnim: CAAnimationGroup
-        let inAnim: CAAnimationGroup
+    private func transition(_ pair: DigitLayers, to image: CGImage) {
+        let current = pair.current
+        let outgoing = pair.outgoing
+        let center = DigitPose(position: current.position)
 
+        // If an update arrives mid-transition, start from the digit's visible pose.
+        let visible = current.presentation().map {
+            DigitPose(position: $0.position, transform: $0.transform, opacity: $0.opacity)
+        } ?? center
+
+        current.removeAllAnimations()
+        outgoing.removeAllAnimations()
+        outgoing.contents = current.contents
+        outgoing.position = center.position
+        current.contents = image
+
+        var exit = center
+        exit.opacity = 0
+        var entry = exit
         switch transitionStyle {
         case .depthSlide:
-            outAnim = makeGroup(
-                animations: [
-                    basic("position.y", from: bounds.midY, to: bounds.midY + dy),
-                    basic("transform.scale", from: 1.0, to: 0.90),
-                    basic("opacity", from: 1.0, to: 0.0)
-                ],
-                duration: 0.34,
-                timing: smoothEase
-            )
-            inAnim = makeGroup(
-                animations: [
-                    basic("position.y", from: bounds.midY - dy, to: bounds.midY),
-                    basic("transform.scale", from: 0.90, to: 1.0),
-                    basic("opacity", from: 0.0, to: 1.0)
-                ],
-                duration: 0.34,
-                timing: smoothEase
-            )
-
+            let distance = bounds.height * 0.075
+            exit.position.y += distance
+            entry.position.y -= distance
         case .softDissolve:
-            let dissolveEase = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
-            outAnim = makeGroup(
-                animations: [
-                    basic("transform.scale", from: 1.0, to: 1.05),
-                    basic("opacity", from: 1.0, to: 0.0)
-                ],
-                duration: 0.30,
-                timing: dissolveEase
-            )
-            inAnim = makeGroup(
-                animations: [
-                    basic("transform.scale", from: 0.94, to: 1.0),
-                    basic("opacity", from: 0.0, to: 1.0)
-                ],
-                duration: 0.30,
-                timing: dissolveEase
-            )
-
+            break
         case .subtleTilt:
-            outAnim = makeGroup(
-                animations: [
-                    basic("transform.rotation.x", from: 0.0, to: 0.44),
-                    basic("position.y", from: bounds.midY, to: bounds.midY + dy * 0.45),
-                    basic("opacity", from: 1.0, to: 0.0)
-                ],
-                duration: 0.34,
-                timing: smoothEase
-            )
-            inAnim = makeGroup(
-                animations: [
-                    basic("transform.rotation.x", from: -0.44, to: 0.0),
-                    basic("position.y", from: bounds.midY - dy * 0.45, to: bounds.midY),
-                    basic("opacity", from: 0.0, to: 1.0)
-                ],
-                duration: 0.34,
-                timing: smoothEase
-            )
+            exit.transform = CATransform3DMakeRotation(0.27, 1, 0, 0)
+            entry.transform = CATransform3DMakeRotation(-0.27, 1, 0, 0)
         }
 
-        outAnim.fillMode = .forwards
-        outAnim.isRemovedOnCompletion = false
-        outAnim.delegate = self
-
-        oldLayer.add(outAnim, forKey: "digitOut")
-        newLayer.add(inAnim, forKey: "digitIn")
+        // The model layers already hold their end states, even if an animation is interrupted.
+        animate(outgoing, from: visible, to: exit, duration: 0.18)
+        animate(current, from: entry, to: center, duration: 0.24)
     }
 
-    private func basic(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let anim = CABasicAnimation(keyPath: keyPath)
-        anim.fromValue = from
-        anim.toValue = to
-        return anim
-    }
-
-    private func makeGroup(animations: [CAAnimation], duration: CFTimeInterval, timing: CAMediaTimingFunction) -> CAAnimationGroup {
+    private func animate(_ layer: CALayer, from: DigitPose, to: DigitPose, duration: CFTimeInterval) {
+        let values: [(String, Any, Any)] = [
+            ("position", NSValue(point: from.position), NSValue(point: to.position)),
+            ("transform", NSValue(caTransform3D: from.transform), NSValue(caTransform3D: to.transform)),
+            ("opacity", from.opacity, to.opacity)
+        ]
         let group = CAAnimationGroup()
-        group.animations = animations
-        group.duration = duration
-        group.timingFunction = timing
-        return group
-    }
-
-    public func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
-        guard let outgoing = outgoingDigitLayer,
-              anim == outgoing.animation(forKey: "digitOut") else {
-            return
+        group.animations = values.map { key, fromValue, toValue in
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = fromValue
+            animation.toValue = toValue
+            return animation
         }
-        clearOutgoingLayer()
-    }
-
-    private func clearOutgoingLayer() {
-        guard let outgoing = outgoingDigitLayer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        outgoing.removeAllAnimations()
-        outgoing.removeFromSuperlayer()
-        outgoingDigitLayer = nil
-        CATransaction.commit()
+        group.duration = duration
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(group, forKey: "digitTransition")
     }
 }

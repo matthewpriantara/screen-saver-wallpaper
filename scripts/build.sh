@@ -12,6 +12,7 @@ mkdir -p "$BUILD_DIR"
 echo "==> 1. Running unit tests..."
 swiftc \
   "$ROOT_DIR/Sources/ThemeConfig.swift" \
+  "$ROOT_DIR/Sources/GlassFlipCardView.swift" \
   "$ROOT_DIR/Sources/SpotifyNowPlaying.swift" \
   "$ROOT_DIR/Tests/GlassFlipClockTests.swift" \
   -framework AppKit \
@@ -144,7 +145,7 @@ cat > "$PREVIEW_APP/Contents/Info.plist" <<'PLIST'
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>GlassFlipClock reads the currently playing Spotify track title and artist to display in the glass Now Playing pill.</string>
+    <string>GlassFlipClock reads track titles and artists from music apps and browser players for the Now Playing display.</string>
 </dict>
 </plist>
 PLIST

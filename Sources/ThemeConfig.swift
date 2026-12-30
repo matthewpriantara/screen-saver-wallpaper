@@ -256,18 +256,18 @@ public struct ClockLayoutMetrics: Equatable {
         let maxGroupWidth = safeW * (showSeconds ? 0.78 : 0.64)
         let spacingRatio: CGFloat = 0.08
         let maxCardFromWidth = maxGroupWidth / (count + (count - 1.0) * spacingRatio)
-        let maxCardFromHeight = safeH * 0.44
+        let maxCardFromHeight = safeH * 0.48
         let side = floor(min(maxCardFromWidth, maxCardFromHeight))
         let spacing = floor(side * spacingRatio)
         let totalWidth = side * count + spacing * (count - 1.0)
 
         return ClockLayoutMetrics(
-            cardSize: CGSize(width: side, height: side * 1.06),
+            cardSize: CGSize(width: side, height: side * 0.81),
             cardSpacing: spacing,
             totalWidth: totalWidth,
             digitFontSize: floor(side * 0.56),
             dateFontSize: max(12.0, floor(side * 0.115)),
-            cornerRadius: max(10.0, floor(side * 0.12))
+            cornerRadius: max(10.0, floor(side * 0.16))
         )
     }
 }

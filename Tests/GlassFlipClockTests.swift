@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuartzCore
 
 private func assertEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, file: StaticString = #file, line: UInt = #line) {
     if actual != expected {
@@ -21,7 +22,9 @@ struct GlassFlipClockTestRunner {
         testTimeFormatting12HourAnd24Hour()
         testSettingsPersistenceRoundtrip()
         testLayoutMetricsScaling()
+        testDigitTransitions()
         testSpotifyNotificationParsing()
+        testYouTubeMusicPlayback()
         print("ALL UNIT TESTS PASSED")
     }
 
@@ -106,6 +109,32 @@ struct GlassFlipClockTestRunner {
         assertTrue(previewCard.digitFontSize > 16, "mini preview digit font legible")
     }
 
+    static func testDigitTransitions() {
+        for style in ClockTransitionStyle.allCases {
+            let card = GlassFlipCardView(frame: NSRect(x: 0, y: 0, width: 240, height: 194))
+            card.applyLayout(theme: .clearFrost, digitFontSize: 130, cornerRadius: 38, transitionStyle: style)
+            card.setText("38", period: nil, animated: false)
+
+            let host = card.subviews.last?.layer
+            func animatedLayers() -> [CALayer] {
+                (host?.sublayers ?? []).filter { $0.animation(forKey: "digitTransition") != nil }
+            }
+
+            let initialLayerCount = host?.sublayers?.count
+            card.setText("39", period: nil, animated: true)
+            assertEqual(animatedLayers().count, 2, "\(style) animates only the changed digit")
+
+            card.setText("40", period: nil, animated: true)
+            let rollover = animatedLayers()
+            assertEqual(rollover.count, 4, "\(style) handles both digits changing during an animation")
+            assertEqual(rollover.filter { $0.opacity == 0 }.count, 2, "\(style) outgoing digits are hidden by the model state")
+
+            card.setText("40", period: nil, animated: false)
+            assertTrue(animatedLayers().isEmpty, "\(style) can settle an interrupted transition immediately")
+            assertEqual(host?.sublayers?.count, initialLayerCount, "\(style) reuses digit layers across ticks")
+        }
+    }
+
     static func testSpotifyNotificationParsing() {
         let playing = SpotifyTrackInfo.fromNotificationUserInfo([
             "Name": "Midnight City",
@@ -148,5 +177,45 @@ struct GlassFlipClockTestRunner {
         let compactSize = pill.preferredSize(maxWidth: 420)
         assertTrue(compactSize.width <= 420, "pill fits inside maxWidth")
         assertTrue(compactSize.height >= 40, "long track wraps cleanly without truncation")
+    }
+
+    static func testYouTubeMusicPlayback() {
+        let url = "https://music.youtube.com/watch?v=sample"
+        let fallback = SpotifyTrackInfo.fromYouTubeTab(title: "Midnight Transit - YouTube Music", url: url)
+        assertEqual(
+            fallback,
+            SpotifyTrackInfo(source: .youtubeMusic, title: "Midnight Transit", artist: "YouTube Music", album: "", isPlaying: true),
+            "YouTube Music has a distinct source even with tab title only"
+        )
+
+        let metadata = #"{"state":"playing","title":"Midnight || Transit","artist":"Northbound","album":"Evening Lines"}"#
+        let playing = SpotifyTrackInfo.fromYouTubeTab(title: "YouTube Music", url: "https://music.youtube.com/", playbackJSON: metadata)
+        assertEqual(
+            playing,
+            SpotifyTrackInfo(source: .youtubeMusic, title: "Midnight || Transit", artist: "Northbound", album: "Evening Lines", isPlaying: true),
+            "player metadata wins even when listening from the home page"
+        )
+        if let payload = playing?.toNotificationUserInfo() {
+            assertEqual(SpotifyTrackInfo.fromNotificationUserInfo(payload), playing, "YouTube Music relay preserves metadata and source")
+        }
+
+        let paused = SpotifyTrackInfo.fromYouTubeTab(
+            title: "Midnight Transit - YouTube Music", url: url, playbackJSON: #"{"state":"paused"}"#
+        )
+        assertEqual(paused?.isPlaying, false, "player pause reaches the pill")
+        let idle = SpotifyTrackInfo.fromYouTubeTab(
+            title: "Midnight Transit - YouTube Music", url: url, playbackJSON: #"{"state":"idle"}"#
+        )
+        assertEqual(idle, nil, "an idle player does not display stale tab metadata")
+        assertEqual(
+            SpotifyTrackInfo.fromYouTubeTab(title: "YouTube Music", url: "https://music.youtube.com/"),
+            nil,
+            "the landing page is not a track"
+        )
+        assertEqual(
+            SpotifyTrackInfo.fromYouTubeTab(title: "Example", url: "https://example.org/?next=music.youtube.com"),
+            nil,
+            "only YouTube hosts are accepted"
+        )
     }
 }

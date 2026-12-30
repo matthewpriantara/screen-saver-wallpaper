@@ -5,18 +5,20 @@ import QuartzCore
 public enum MediaSource: String, Equatable {
     case spotify = "spotify"
     case youtube = "youtube"
+    case youtubeMusic = "youtubeMusic"
     case appleMusic = "appleMusic"
 
     public var displayName: String {
         switch self {
         case .spotify: return "Spotify"
         case .youtube: return "YouTube"
+        case .youtubeMusic: return "YouTube Music"
         case .appleMusic: return "Music"
         }
     }
 }
 
-/// Snapshot of active media playback metadata observed from Spotify, Apple Music, or YouTube.
+/// Snapshot of active media playback metadata.
 public struct SpotifyTrackInfo: Equatable {
     public let source: MediaSource
     public let title: String
@@ -73,19 +75,25 @@ public struct SpotifyTrackInfo: Equatable {
         return SpotifyTrackInfo(source: source, title: title, artist: artist, album: album, isPlaying: playing)
     }
 
-    /// Parses a browser YouTube / YouTube Music tab title and URL into a full non-truncated track entry.
-    public static func fromYouTubeTab(title rawTitle: String, url rawURL: String) -> SpotifyTrackInfo? {
-        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+    private struct BrowserPlayback: Decodable {
+        enum State: String, Decodable {
+            case playing, paused, idle
+        }
 
-        // Strip leading browser notification count such as "(2) ".
+        let state: State
+        let title: String?
+        let artist: String?
+        let album: String?
+    }
+
+    private static func cleanYouTubeTitle(_ rawTitle: String) -> String? {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         var clean = trimmed
         if clean.hasPrefix("("), let closeIdx = clean.firstIndex(of: ")"),
            clean[clean.index(after: clean.startIndex)..<closeIdx].allSatisfy({ $0.isNumber }) {
             clean = String(clean[clean.index(after: closeIdx)...]).trimmingCharacters(in: .whitespaces)
         }
 
-        let isYouTubeMusic = rawURL.lowercased().contains("music.youtube.com")
         for suffix in [" - YouTube Music", " - YouTube"] {
             if clean.hasSuffix(suffix) {
                 clean = String(clean.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,11 +101,48 @@ public struct SpotifyTrackInfo: Equatable {
             }
         }
         guard !clean.isEmpty, clean != "YouTube", clean != "YouTube Music" else { return nil }
+        return clean
+    }
+
+    /// Uses YouTube Music player metadata when available, with the tab title as a fallback.
+    public static func fromYouTubeTab(title rawTitle: String, url rawURL: String, playbackJSON: String = "") -> SpotifyTrackInfo? {
+        guard let url = URL(string: rawURL), url.scheme == "https" else { return nil }
+        let source: MediaSource
+        switch url.host?.lowercased() {
+        case "music.youtube.com":
+            source = .youtubeMusic
+        case "www.youtube.com", "youtube.com", "m.youtube.com":
+            guard url.path == "/watch" else { return nil }
+            source = .youtube
+        default:
+            return nil
+        }
+
+        let tabTitle = cleanYouTubeTitle(rawTitle)
+        if source == .youtubeMusic,
+           let player = try? JSONDecoder().decode(BrowserPlayback.self, from: Data(playbackJSON.utf8)) {
+            guard player.state != .idle,
+                  let title = player.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? tabTitle else {
+                return nil
+            }
+            return SpotifyTrackInfo(
+                source: source,
+                title: title,
+                artist: player.artist?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? source.displayName,
+                album: player.album?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                isPlaying: player.state == .playing
+            )
+        }
+
+        if source == .youtubeMusic && url.path != "/watch" && !rawTitle.hasSuffix(" - YouTube Music") {
+            return nil
+        }
+        guard let title = tabTitle else { return nil }
 
         return SpotifyTrackInfo(
-            source: .youtube,
-            title: clean,
-            artist: isYouTubeMusic ? "YouTube Music" : "YouTube",
+            source: source,
+            title: title,
+            artist: source.displayName,
             album: "",
             isPlaying: true
         )
@@ -114,7 +159,11 @@ public struct SpotifyTrackInfo: Equatable {
     }
 }
 
-/// Read-only media playback observer supporting Spotify, Apple Music, and YouTube.
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Read-only media playback observer supporting Spotify, Apple Music, YouTube, and YouTube Music.
 /// Uses `DistributedNotificationCenter` everywhere (safe inside `.saver` App Sandbox) and polls
 /// Spotify, Music, and open Safari/Chrome YouTube tabs directly when running unsandboxed.
 public final class SpotifyPlaybackMonitor {
@@ -124,6 +173,8 @@ public final class SpotifyPlaybackMonitor {
 
     private var observers: [NSObjectProtocol] = []
     private var pollTimer: Timer?
+    private var isPolling = false
+    private var trackCameFromPoll = false
     private var lastDeliveredTrack: SpotifyTrackInfo?
     private var hasDelivered = false
     private let onUpdate: (SpotifyTrackInfo?) -> Void
@@ -154,7 +205,13 @@ public final class SpotifyPlaybackMonitor {
                     let info = note.userInfo.flatMap {
                         SpotifyTrackInfo.fromNotificationUserInfo($0, defaultSource: defaultSource)
                     }
-                    self?.deliverIfChanged(info)
+                    guard let self else { return }
+                    if note.name != Self.syncNotification,
+                       self.lastDeliveredTrack?.source == .youtubeMusic, info?.isPlaying != true {
+                        return
+                    }
+                    self.trackCameFromPoll = false
+                    self.deliverIfChanged(info)
                 }
             )
             observers.append(obs)
@@ -181,11 +238,18 @@ public final class SpotifyPlaybackMonitor {
     }
 
     private func refreshUnsandboxedAsync() {
+        guard !isPolling else { return }
+        isPolling = true
+        let previousTrack = lastDeliveredTrack
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let track = Self.fetchCurrentTrackUnsandboxed()
             DispatchQueue.main.async {
-                if let track = track {
-                    self?.deliverIfChanged(track)
+                guard let self else { return }
+                self.isPolling = false
+                guard !self.observers.isEmpty, self.lastDeliveredTrack == previousTrack else { return }
+                if track != nil || (self.trackCameFromPoll && previousTrack?.source == .youtubeMusic) {
+                    self.trackCameFromPoll = track != nil
+                    self.deliverIfChanged(track)
                 }
             }
         }
@@ -215,7 +279,6 @@ public final class SpotifyPlaybackMonitor {
         if let youtube = queryBrowserYouTube() {
             return youtube
         }
-
         return spotify ?? music
     }
 
@@ -223,10 +286,10 @@ public final class SpotifyPlaybackMonitor {
         return !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
-    private static func runAppleScript(_ source: String) -> String {
-        var err: NSDictionary?
-        let script = NSAppleScript(source: source)
-        return script?.executeAndReturnError(&err).stringValue ?? ""
+    private static func runAppleScript(_ source: String) -> NSAppleEventDescriptor? {
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        return error == nil ? result : nil
     }
 
     private static func queryMediaPlayer(bundleID: String, appName: String, source: MediaSource) -> SpotifyTrackInfo? {
@@ -240,81 +303,111 @@ public final class SpotifyPlaybackMonitor {
             return playbackStatus & "||" & (name of current track) & "||" & (artist of current track) & "||" & (album of current track)
         end tell
         """
-        return SpotifyTrackInfo.fromAppleScriptOutput(runAppleScript(script), source: source)
+        return SpotifyTrackInfo.fromAppleScriptOutput(runAppleScript(script)?.stringValue ?? "", source: source)
+    }
+
+    private static let youtubeMusicMetadataScript = """
+    (() => {
+        if (location.origin !== "https://music.youtube.com") return "";
+        const session = navigator.mediaSession;
+        const player = document.querySelector("ytmusic-player-bar");
+        const elements = Array.from(document.querySelectorAll("audio, video"));
+        const media = elements.filter(element => element.currentSrc);
+        const playing = media.some(element => !element.paused && !element.ended);
+        const paused = media.some(element => !element.ended && element.currentTime > 0);
+        const state = media.length
+            ? (playing ? "playing" : paused ? "paused" : "idle")
+            : (session?.playbackState || "idle");
+        return JSON.stringify({
+            state: state === "none" ? "idle" : state,
+            title: session?.metadata?.title || player?.querySelector(".title")?.textContent,
+            artist: session?.metadata?.artist || player?.querySelector(".byline a")?.textContent,
+            album: session?.metadata?.album
+        });
+    })()
+    """
+
+    static func browserTrackScript(bundleID: String, isSafari: Bool) -> String {
+        let javascript = youtubeMusicMetadataScript.replacingOccurrences(of: "\"", with: "\\\"")
+        let readPlayer = isSafari
+            ? "do JavaScript \"\(javascript)\" in playerTab"
+            : "execute playerTab javascript \"\(javascript)\""
+        let titleProperty = isSafari ? "name" : "title"
+        let currentTabProperty = isSafari ? "current tab" : "active tab"
+
+        return """
+        set matchingTabs to {}
+        with timeout of 3 seconds
+            tell application id "\(bundleID)"
+                set candidateTabs to {}
+                try
+                    set end of candidateTabs to get \(currentTabProperty) of front window
+                end try
+                repeat with browserWindow in windows
+                    set candidateTabs to candidateTabs & (get tabs of browserWindow)
+                end repeat
+                repeat with tabReference in candidateTabs
+                    try
+                        set playerTab to contents of tabReference
+                        set tabURL to URL of playerTab as text
+                        set musicTab to tabURL starts with "https://music.youtube.com/"
+                        if musicTab or tabURL starts with "https://www.youtube.com/watch?" or tabURL starts with "https://youtube.com/watch?" or tabURL starts with "https://m.youtube.com/watch?" then
+                            set tabTitle to \(titleProperty) of playerTab as text
+                            set playerJSON to ""
+                            if musicTab then
+                                try
+                                    set playerJSON to \(readPlayer)
+                                end try
+                            end if
+                            set end of matchingTabs to {tabTitle, tabURL, playerJSON}
+                        end if
+                    end try
+                end repeat
+            end tell
+        end timeout
+        return matchingTabs
+        """
     }
 
     private static func queryBrowserYouTube() -> SpotifyTrackInfo? {
-        let candidates: [(bundleID: String, appName: String, isSafari: Bool)] = [
-            ("com.apple.Safari", "Safari", true),
-            ("com.google.Chrome", "Google Chrome", false),
-            ("com.brave.Browser", "Brave Browser", false),
-            ("company.thebrowser.Browser", "Arc", false)
+        let browsers: [(bundleID: String, isSafari: Bool)] = [
+            ("com.apple.Safari", true),
+            ("com.google.Chrome", false),
+            ("com.brave.Browser", false),
+            ("company.thebrowser.Browser", false),
+            ("com.microsoft.edgemac", false)
         ]
 
-        for candidate in candidates where isAppRunning(bundleID: candidate.bundleID) {
-            let script: String
-            if candidate.isSafari {
-                script = """
-                tell application "Safari"
-                    if (count of windows) > 0 then
-                        try
-                            set ct to current tab of front window
-                            set u to URL of ct
-                            if u contains "youtube.com/watch" or u contains "music.youtube.com" then
-                                return (name of ct) & "||" & u
-                            end if
-                        end try
-                        repeat with w in windows
-                            repeat with t in tabs of w
-                                set u to URL of t
-                                if u contains "youtube.com/watch" or u contains "music.youtube.com" then
-                                    return (name of t) & "||" & u
-                                end if
-                            end repeat
-                        end repeat
-                    end if
-                end tell
-                return ""
-                """
-            } else {
-                script = """
-                tell application "\(candidate.appName)"
-                    if (count of windows) > 0 then
-                        try
-                            set ct to active tab of front window
-                            set u to URL of ct
-                            if u contains "youtube.com/watch" or u contains "music.youtube.com" then
-                                return (title of ct) & "||" & u
-                            end if
-                        end try
-                        repeat with w in windows
-                            repeat with t in tabs of w
-                                set u to URL of t
-                                if u contains "youtube.com/watch" or u contains "music.youtube.com" then
-                                    return (title of t) & "||" & u
-                                end if
-                            end repeat
-                        end repeat
-                    end if
-                end tell
-                return ""
-                """
-            }
-
-            let out = runAppleScript(script)
-            let parts = out.components(separatedBy: "||")
-            if parts.count >= 2, let track = SpotifyTrackInfo.fromYouTubeTab(title: parts[0], url: parts[1]) {
-                return track
+        var musicTab: SpotifyTrackInfo?
+        var videoTab: SpotifyTrackInfo?
+        var pausedMusic: SpotifyTrackInfo?
+        for browser in browsers where isAppRunning(bundleID: browser.bundleID) {
+            let script = browserTrackScript(bundleID: browser.bundleID, isSafari: browser.isSafari)
+            guard let tabs = runAppleScript(script), tabs.numberOfItems > 0 else { continue }
+            for index in 1...tabs.numberOfItems {
+                guard let tab = tabs.atIndex(index),
+                      let title = tab.atIndex(1)?.stringValue,
+                      let url = tab.atIndex(2)?.stringValue else { continue }
+                let playerJSON = tab.atIndex(3)?.stringValue ?? ""
+                guard let track = SpotifyTrackInfo.fromYouTubeTab(title: title, url: url, playbackJSON: playerJSON) else { continue }
+                if track.source == .youtube {
+                    videoTab = videoTab ?? track
+                } else if playerJSON.isEmpty {
+                    musicTab = musicTab ?? track
+                } else if track.isPlaying {
+                    return track
+                } else {
+                    pausedMusic = pausedMusic ?? track
+                }
             }
         }
-        return nil
+        return musicTab ?? videoTab ?? pausedMusic
     }
 }
 
 /// Frosted glass capsule pill showing the active media app icon, full track title, and artist.
 public final class SpotifyGlassPillView: NSView {
-    private let glassLayerView = NSView(frame: .zero)
-    private let gradientLayer = CAGradientLayer()
+    let glassSurface = OpticalGlassView(frame: .zero)
     private let contentLayer = CALayer()
 
     private var theme: GlassTheme = .clearFrost
@@ -335,31 +428,19 @@ public final class SpotifyGlassPillView: NSView {
 
     private func setup() {
         wantsLayer = true
-        layer?.masksToBounds = false
-
-        let pillShadow = NSShadow()
-        pillShadow.shadowColor = NSColor(white: 0.0, alpha: 0.34)
-        pillShadow.shadowOffset = NSSize(width: 0, height: -5)
-        pillShadow.shadowBlurRadius = 14
-        self.shadow = pillShadow
-
-        glassLayerView.wantsLayer = true
-        glassLayerView.layer?.masksToBounds = true
-        addSubview(glassLayerView)
-
-        gradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        gradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        glassLayerView.layer?.addSublayer(gradientLayer)
+        glassSurface.frame = bounds
+        glassSurface.autoresizingMask = [.width, .height]
+        addSubview(glassSurface)
 
         contentLayer.contentsGravity = .resizeAspect
-        glassLayerView.layer?.addSublayer(contentLayer)
-        applyAppearance()
+        glassSurface.addForegroundLayer(contentLayer)
     }
 
     public func configure(theme: GlassTheme, fontSize: CGFloat) {
+        guard self.theme != theme || self.fontSize != fontSize else { return }
         self.theme = theme
         self.fontSize = fontSize
-        applyAppearance()
+        glassSurface.configure(theme: theme)
         redrawContent()
     }
 
@@ -439,29 +520,8 @@ public final class SpotifyGlassPillView: NSView {
 
     public override func layout() {
         super.layout()
-        glassLayerView.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        glassLayerView.layer?.cornerRadius = min(20.0, bounds.height * 0.5)
-        gradientLayer.frame = bounds
-        contentLayer.frame = bounds
-        CATransaction.commit()
+        glassSurface.radius = bounds.height * 0.5
         redrawContent()
-    }
-
-    private func applyAppearance() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let gLayer = glassLayerView.layer {
-            gLayer.cornerRadius = min(20.0, bounds.height * 0.5)
-            gLayer.borderWidth = 1.0
-            gLayer.borderColor = theme.borderHighlightColor.cgColor
-        }
-        gradientLayer.colors = [
-            theme.topGlassColor.cgColor,
-            theme.bottomGlassColor.cgColor
-        ]
-        CATransaction.commit()
     }
 
     private func makeSingleLineSummary(for track: SpotifyTrackInfo, size: CGFloat) -> NSAttributedString {
@@ -571,13 +631,24 @@ public final class SpotifyGlassPillView: NSView {
                 p.stroke()
             }
 
-        case .youtube:
+        case .youtube, .youtubeMusic:
             NSColor(calibratedRed: 0.96, green: 0.05, blue: 0.14, alpha: alpha).setFill()
-            NSBezierPath(rect: rect).fill()
+            let inset: CGFloat
+            if source == .youtubeMusic {
+                NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).fill()
+                NSColor(white: 1, alpha: alpha).setStroke()
+                let disc = NSBezierPath(ovalIn: rect.insetBy(dx: rect.width * 0.19, dy: rect.height * 0.19))
+                disc.lineWidth = 1
+                disc.stroke()
+                inset = 0.37
+            } else {
+                NSBezierPath(rect: rect).fill()
+                inset = 0.31
+            }
 
             NSColor(white: 1.0, alpha: alpha).setFill()
             let tri = NSBezierPath()
-            let r = rect.insetBy(dx: rect.width * 0.31, dy: rect.height * 0.28)
+            let r = rect.insetBy(dx: rect.width * inset, dy: rect.height * (inset - 0.03))
             tri.move(to: NSPoint(x: r.minX + 0.5, y: r.minY))
             tri.line(to: NSPoint(x: r.minX + 0.5, y: r.maxY))
             tri.line(to: NSPoint(x: r.maxX + 0.5, y: r.midY))
