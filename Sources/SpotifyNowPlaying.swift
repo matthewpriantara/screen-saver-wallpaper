@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import QuartzCore
 
 /// Identifies which media application produced the currently displayed track.
@@ -266,24 +267,51 @@ public final class SpotifyPlaybackMonitor {
 
     /// Reads active media across Spotify, Apple Music, and running browser YouTube tabs (unsandboxed only).
     public static func fetchCurrentTrackUnsandboxed() -> SpotifyTrackInfo? {
-        let spotify = queryMediaPlayer(bundleID: "com.spotify.client", appName: "Spotify", source: .spotify)
-        if let spotify = spotify, spotify.isPlaying {
-            return spotify
+        let players: [(bundleID: String, source: MediaSource)] = [
+            ("com.spotify.client", .spotify),
+            ("com.apple.Music", .appleMusic)
+        ]
+        let consentRequired = OSStatus(errAEEventWouldRequireUserConsent)
+
+        var pausedTrack: SpotifyTrackInfo?
+        var playersNeedingConsent: [(bundleID: String, source: MediaSource)] = []
+        for player in players where isAppRunning(bundleID: player.bundleID) {
+            switch automationStatus(bundleID: player.bundleID) {
+            case noErr:
+                if let track = queryMediaPlayer(bundleID: player.bundleID, source: player.source) {
+                    if track.isPlaying { return track }
+                    pausedTrack = pausedTrack ?? track
+                }
+            case consentRequired:
+                playersNeedingConsent.append(player)
+            default:
+                break
+            }
         }
 
-        let music = queryMediaPlayer(bundleID: "com.apple.Music", appName: "Music", source: .appleMusic)
-        if let music = music, music.isPlaying {
-            return music
+        // A working browser integration should never wait for another player's permission prompt.
+        if let browserTrack = queryBrowserYouTube(withAutomationStatus: noErr) {
+            return browserTrack
         }
-
-        if let youtube = queryBrowserYouTube() {
-            return youtube
+        if let browserTrack = queryBrowserYouTube(withAutomationStatus: consentRequired) {
+            return browserTrack
         }
-        return spotify ?? music
+        for player in playersNeedingConsent {
+            if let track = queryMediaPlayer(bundleID: player.bundleID, source: player.source) {
+                if track.isPlaying { return track }
+                pausedTrack = pausedTrack ?? track
+            }
+        }
+        return pausedTrack
     }
 
     private static func isAppRunning(bundleID: String) -> Bool {
         return !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    private static func automationStatus(bundleID: String) -> OSStatus {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+        return AEDeterminePermissionToAutomateTarget(target.aeDesc, AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
     }
 
     private static func runAppleScript(_ source: String) -> NSAppleEventDescriptor? {
@@ -292,10 +320,10 @@ public final class SpotifyPlaybackMonitor {
         return error == nil ? result : nil
     }
 
-    private static func queryMediaPlayer(bundleID: String, appName: String, source: MediaSource) -> SpotifyTrackInfo? {
+    private static func queryMediaPlayer(bundleID: String, source: MediaSource) -> SpotifyTrackInfo? {
         guard isAppRunning(bundleID: bundleID) else { return nil }
         let script = """
-        tell application "\(appName)"
+        tell application id "\(bundleID)"
             set playbackStatus to (player state as string)
             if playbackStatus is "stopped" then
                 return ""
@@ -369,7 +397,7 @@ public final class SpotifyPlaybackMonitor {
         """
     }
 
-    private static func queryBrowserYouTube() -> SpotifyTrackInfo? {
+    private static func queryBrowserYouTube(withAutomationStatus requiredStatus: OSStatus) -> SpotifyTrackInfo? {
         let browsers: [(bundleID: String, isSafari: Bool)] = [
             ("com.apple.Safari", true),
             ("com.google.Chrome", false),
@@ -382,6 +410,7 @@ public final class SpotifyPlaybackMonitor {
         var videoTab: SpotifyTrackInfo?
         var pausedMusic: SpotifyTrackInfo?
         for browser in browsers where isAppRunning(bundleID: browser.bundleID) {
+            guard automationStatus(bundleID: browser.bundleID) == requiredStatus else { continue }
             let script = browserTrackScript(bundleID: browser.bundleID, isSafari: browser.isSafari)
             guard let tabs = runAppleScript(script), tabs.numberOfItems > 0 else { continue }
             for index in 1...tabs.numberOfItems {
